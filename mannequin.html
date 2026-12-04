@@ -56,6 +56,8 @@
   .pitem .row button { font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
   #stage.editing { cursor:move; touch-action:none; }
   #stage.marking { cursor:crosshair; touch-action:none; }
+  .cview { display:block; margin:0 auto; max-width:100%; max-height:60vh; touch-action:none; cursor:crosshair; border-radius:8px;
+    background:repeating-conic-gradient(#e9e7e2 0 25%, #fff 0 50%) 0 0/16px 16px; }
   .lmbox { border:1px solid var(--line); border-radius:10px; padding:4px 12px 12px; margin-top:10px; background:#fbfaf8; }
   .lmlist { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:4px; }
   .lmlist button { font:inherit; font-size:12px; text-align:left; border:1px solid var(--line); background:#fff; border-radius:6px; padding:4px 6px; cursor:pointer; }
@@ -116,6 +118,25 @@
       <div class="row" style="justify-content:flex-start">
         <label class="btn primary">+ Nayi product photo <input type="file" accept="image/*" id="pFile"></label>
         <label class="check"><input type="checkbox" id="pBg" checked> Background hatao</label>
+        <label class="btn">+ Dress photo (koi bhi, safai ke saath) <input type="file" accept="image/*" id="dFile"></label>
+      </div>
+      <div id="cleanBox" class="lmbox" hidden>
+        <h2 style="margin-top:6px">Dress ki safai</h2>
+        <p class="hint">App ne background hataya hai. <b>Lal = hataya hua.</b> Jahan galti ho: "Mitao" se faltu hissa (hanger, haath, deewar) mitao, "Wapas lao" se dress ka kata hua hissa wapas lao. Photo tedhi ho to "Seedha karo" se theek karo.</p>
+        <canvas id="cView" class="cview"></canvas>
+        <div class="row" style="justify-content:flex-start;margin-top:8px">
+          <div class="seg" role="group" aria-label="Brush" id="cTool"><button type="button" data-t="erase" aria-pressed="true">Mitao</button><button type="button" data-t="keep" aria-pressed="false">Wapas lao</button></div>
+          <button type="button" class="btn" id="cUndo">Undo</button>
+        </div>
+        <label class="slider">Brush size <input type="range" id="cBrush" min="4" max="80" value="24"></label>
+        <label class="slider">Seedha karo <input type="range" id="cRot" min="-15" max="15" step="0.5" value="0"></label>
+        <label class="check"><input type="checkbox" id="cWB" checked> Rang theek karo (white balance)</label>
+        <div class="row" style="justify-content:flex-start;margin-top:8px">
+          <button type="button" class="btn" id="cAI">AI se dobara</button>
+          <button type="button" class="btn" id="cFlood">Sada tareeqa</button>
+          <button type="button" class="btn primary" id="cDone">Aage: mannequin pe lagao</button>
+          <button type="button" class="btn" id="cCancel">Cancel</button>
+        </div>
       </div>
       <p class="status" id="pStatus" role="status"></p>
       <div id="fitBox" hidden>
@@ -944,7 +965,7 @@ function renderSliders(){
   $('sliders').innerHTML = SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${f[k]}"></label>`).join('');
   $('fitHint').textContent = d.g=='fm' ? `Ye fitting ${state.g=='f'?'Female':'Male'} mannequin ki hai. Doosre mannequin ki fitting ke liye upar Female/Male badlo.` : '';
 }
-const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); renderLMBox(); };
+const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); renderLMBox(); renderClean(); };
 
 function wear(id){
   const it=findItem(id);
@@ -1001,7 +1022,7 @@ $('rand').addEventListener('click', ()=>{
 $('pFile').addEventListener('change', async e=>{
   const file=e.target.files[0]; e.target.value='';
   if (!file) return;
-  state.lm=null;
+  state.lm=null; CL=null;
   status('Photo tayyar ho rahi hai…');
   try {
     if (photoMode(state.g)){
@@ -1159,6 +1180,167 @@ $('baseSlots').addEventListener('click', e=>{
   BASES[g][v]=null; savePhotos(); fixWorn(); renderAll();
 });
 
+// ---------- V2.1 dress photo cleaning: any photo -> clean transparent dress ----------
+// steps: resize -> straighten + white balance -> background removal (free u2netp AI in the browser, or flood fill) -> brush fixes
+const ORT_V = '1.20.1', ORT_CDN = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_V}/dist/`;
+let ortP = null, u2P = null;
+function loadOrt(){
+  return ortP ||= new Promise((res,rej)=>{ const s=document.createElement('script'); s.src=ORT_CDN+'ort.min.js';
+    s.onload=()=>res(window.ort); s.onerror=()=>{ ortP=null; rej(new Error('ort')); }; document.head.appendChild(s); });
+}
+async function u2Session(){
+  const ort=await loadOrt();
+  ort.env.wasm.numThreads=1; ort.env.wasm.wasmPaths=ORT_CDN;   // 1 thread: GitHub Pages has no cross-origin isolation
+  return u2P ||= ort.InferenceSession.create('models/u2netp.onnx', {executionProviders:['wasm']}).catch(e=>{ u2P=null; throw e; });
+}
+// salient-object mask (0..255 per pixel) at the canvas size
+async function aiMask(c){
+  const S=320, sess=await u2Session(), ort=window.ort;
+  const t=document.createElement('canvas'); t.width=t.height=S; const g=t.getContext('2d'); g.drawImage(c,0,0,S,S);
+  const d=g.getImageData(0,0,S,S).data, x=new Float32Array(3*S*S), mean=[.485,.456,.406], std=[.229,.224,.225];
+  let mx=1; for (let i=0;i<d.length;i++) if ((i&3)!==3 && d[i]>mx) mx=d[i];
+  for (let p=0;p<S*S;p++) for (let k=0;k<3;k++) x[k*S*S+p]=(d[p*4+k]/mx-mean[k])/std[k];
+  const out=await sess.run({[sess.inputNames[0]]: new ort.Tensor('float32', x, [1,3,S,S])});
+  const m=out[sess.outputNames[0]].data; let lo=Infinity, hi=-Infinity;
+  for (let p=0;p<S*S;p++){ if (m[p]<lo) lo=m[p]; if (m[p]>hi) hi=m[p]; }
+  const im=g.createImageData(S,S);
+  for (let p=0;p<S*S;p++){ const v=(m[p]-lo)/((hi-lo)||1); im.data[p*4+3]=Math.round(Math.min(1,Math.max(0,(v-.12)/.76))*255); }
+  g.putImageData(im,0,0);
+  const u=document.createElement('canvas'); u.width=c.width; u.height=c.height; const ug=u.getContext('2d');
+  ug.imageSmoothingQuality='high'; ug.drawImage(t,0,0,u.width,u.height);
+  const a=ug.getImageData(0,0,u.width,u.height).data, A=new Uint8Array(u.width*u.height);
+  for (let p=0;p<A.length;p++) A[p]=a[p*4+3];
+  return A;
+}
+function floodAlpha(c){
+  const t=document.createElement('canvas'); t.width=c.width; t.height=c.height; t.getContext('2d').drawImage(c,0,0);
+  removeBackground(t);
+  const a=t.getContext('2d').getImageData(0,0,t.width,t.height).data, A=new Uint8Array(t.width*t.height);
+  for (let p=0;p<A.length;p++) A[p]=a[p*4+3];
+  return A;
+}
+// drop loose specks: keep pieces at least 3% of the biggest one
+function cleanSpecks(A, w, h){
+  const m=new Uint8Array(w*h); for (let p=0;p<m.length;p++) m[p]=A[p]>127?1:0;
+  const R=regions(m,w,h,1), big=Math.max(0,...R.sizes);
+  for (let p=0;p<m.length;p++) if (m[p] && R.sizes[R.lab[p]]<big*.03) A[p]=0;
+  return A;
+}
+// straighten + white balance (the background border is made neutral, small changes only)
+function prepDress(src, rot, wb){
+  const w=src.width, h=src.height, c=document.createElement('canvas'); c.width=w; c.height=h; const g=c.getContext('2d');
+  const sd=src.getContext('2d').getImageData(0,0,w,h).data;
+  let s=[0,0,0], n=0; const add=i=>{ s[0]+=sd[i]; s[1]+=sd[i+1]; s[2]+=sd[i+2]; n++; };
+  for (let x=0;x<w;x+=2){ add(x*4); add(((h-1)*w+x)*4); } for (let y=0;y<h;y+=2){ add(y*w*4); add((y*w+w-1)*4); }
+  const bgc=s.map(v=>Math.round(v/n));
+  g.fillStyle=`rgb(${bgc})`; g.fillRect(0,0,w,h);
+  g.save(); g.translate(w/2,h/2); g.rotate(rot*Math.PI/180); g.drawImage(src,-w/2,-h/2); g.restore();
+  if (wb){
+    const avg=(bgc[0]+bgc[1]+bgc[2])/3, sat=Math.max(...bgc)-Math.min(...bgc);
+    if (avg>90 && sat<60){   // only when the background is a light, roughly neutral colour
+      const k=bgc.map(v=>Math.min(1.25,Math.max(.8,avg/(v||1)))), lift=Math.min(1.15, 235/avg);
+      const im=g.getImageData(0,0,w,h), d=im.data;
+      for (let i=0;i<d.length;i+=4) for (let j=0;j<3;j++) d[i+j]=Math.min(255, d[i+j]*k[j]*Math.max(1,lift));
+      g.putImageData(im,0,0);
+    }
+  }
+  return c;
+}
+let CL = null;   // {src, work, A, undo, tool, brush, rot, wb, method}
+async function cleanAuto(method){
+  const c=CL; if (!c) return;
+  c.method=method; c.undo=[]; c.busy=true;
+  if (method=='ai'){
+    status('AI se background hata raha hoon… (pehli dafa model load hone mein thora waqt lagta hai)');
+    try { c.A=cleanSpecks(await aiMask(c.work), c.work.width, c.work.height); status('Background hat gaya. Jahan galti ho, brush se theek karo (lal = hataya hua).'); }
+    catch(e){ c.method='flood'; c.A=floodAlpha(c.work); status('AI model load nahi hua (internet?). Sada tareeqa lagaya hai; brush se theek kar lo.'); }
+  } else { c.A=floodAlpha(c.work); status('Sada tareeqa lagaya (kone ke rang wala background hataya). Brush se theek karo.'); }
+  c.busy=false;
+  if (CL===c) drawClean();
+}
+async function openClean(file){
+  state.draft=null; state.lm=null;
+  status('Photo tayyar ho rahi hai…');
+  try {
+    const src=await fileToCanvas(file, 1000);
+    CL={src, name:file.name.replace(/\.[^.]+$/,'').slice(0,40), rot:0, wb:true, tool:'erase', brush:24, undo:[]};
+    CL.work=prepDress(src, 0, true); CL.A=new Uint8Array(src.width*src.height).fill(255);
+    renderAll(); $('cleanBox').scrollIntoView({block:'nearest'});
+    await cleanAuto('ai');
+  } catch(e){ CL=null; status('Ye photo khul nahi saki. JPG ya PNG try karo.'); renderAll(); }
+}
+// kept pixels as they are, removed ones shown faint red so the owner sees what was cut
+let clRAF=0;
+function drawClean(){
+  cancelAnimationFrame(clRAF);
+  clRAF=requestAnimationFrame(()=>{
+    const c=CL; if (!c) return;
+    const cv=$('cView'), w=c.work.width, h=c.work.height; if (cv.width!==w || cv.height!==h){ cv.width=w; cv.height=h; }
+    const g=cv.getContext('2d'), im=c.work.getContext('2d').getImageData(0,0,w,h), d=im.data;
+    for (let p=0;p<w*h;p++){ const a=c.A[p], i=p*4;
+      if (a<250){ const t=1-a/255; d[i]=d[i]*(1-t*.6)+220*t*.6; d[i+1]*=1-t*.6; d[i+2]*=1-t*.6; d[i+3]=Math.max(a, 70); } }
+    g.putImageData(im,0,0);
+  });
+}
+function renderClean(){
+  const on=!!CL; $('cleanBox').hidden=!on; if (!on) return;
+  $('cRot').value=CL.rot; $('cWB').checked=CL.wb; $('cBrush').value=CL.brush;
+  document.querySelectorAll('#cTool button').forEach(b=>b.setAttribute('aria-pressed', b.dataset.t==CL.tool));
+  drawClean();
+}
+let reprepT=0;
+function reprep(){
+  clearTimeout(reprepT);
+  if (CL) CL.pendingPrep=true;
+  reprepT=setTimeout(()=>{ if (!CL) return; CL.pendingPrep=false; CL.work=prepDress(CL.src, CL.rot, CL.wb); cleanAuto(CL.method||'ai'); }, 250);
+}
+$('dFile').addEventListener('change', e=>{ const f=e.target.files[0]; e.target.value=''; if (f) openClean(f); });
+$('cRot').addEventListener('input', e=>{ if (!CL) return; CL.rot=+e.target.value; CL.work=prepDress(CL.src, CL.rot, CL.wb); drawClean(); reprep(); });
+$('cWB').addEventListener('change', e=>{ if (!CL) return; CL.wb=e.target.checked; reprep(); });
+$('cBrush').addEventListener('input', e=>{ if (CL) CL.brush=+e.target.value; });
+$('cTool').addEventListener('click', e=>{ const t=e.target.closest('[data-t]')?.dataset.t; if (t && CL){ CL.tool=t; renderClean(); } });
+$('cAI').addEventListener('click', ()=>cleanAuto('ai'));
+$('cFlood').addEventListener('click', ()=>cleanAuto('flood'));
+$('cUndo').addEventListener('click', ()=>{ if (CL && CL.undo.length){ CL.A=CL.undo.pop(); drawClean(); } });
+$('cCancel').addEventListener('click', ()=>{ CL=null; status(''); renderAll(); });
+$('cDone').addEventListener('click', ()=>{
+  const c=CL; if (!c) return;
+  if (c.busy || c.pendingPrep){ status('Thora ruko, background abhi hat raha hai…'); return; }
+  const w=c.work.width, h=c.work.height, o=document.createElement('canvas'); o.width=w; o.height=h; const g=o.getContext('2d');
+  const im=c.work.getContext('2d').getImageData(0,0,w,h);
+  for (let p=0;p<w*h;p++) im.data[p*4+3]=c.A[p];
+  g.putImageData(im,0,0);
+  let t=trimCanvas(o);
+  if (t===o || t.width*t.height<400){ status('Dress mein kuch bacha hi nahi. "Wapas lao" brush ya "AI" dobara try karo.'); return; }
+  const k=Math.min(1, 900/Math.max(t.width,t.height));
+  if (k<1){ const s=document.createElement('canvas'); s.width=Math.round(t.width*k); s.height=Math.round(t.height*k); s.getContext('2d').drawImage(t,0,0,s.width,s.height); t=s; }
+  const ar=t.height/t.width;
+  state.draft={id:'p_'+Date.now().toString(36), name:c.name, price:'', cat: ar>1.9?'bottom':'top', g:state.g, src:toWebp(t,.82), ar, fit:{}, isNew:true, clean:true};
+  CL=null;
+  status(photoMode(state.g)
+    ? 'Dress saaf ho gayi ✓ Asli mannequin pe ye khud fit hogi agle versions (V2.2–V2.3) mein. Abhi naam/qeemat likh ke Save kar sakte ho.'
+    : 'Dress saaf ho gayi ✓ Ab mannequin pe kheench ke fit karo, naam aur qeemat likho, phir Save.');
+  renderAll();
+});
+// brush: paint the mask straight on the dress view
+(function(){
+  const cv=$('cView'); let on=false, last=null;
+  const pos=e=>{ const r=cv.getBoundingClientRect(); return [(e.clientX-r.left)*cv.width/r.width, (e.clientY-r.top)*cv.height/r.height]; };
+  const dab=(x,y)=>{ const c=CL, w=c.work.width, h=c.work.height, r=c.brush*w/ (cv.getBoundingClientRect().width||w), v=c.tool=='erase'?0:255;
+    for (let yy=Math.max(0,Math.floor(y-r)); yy<=Math.min(h-1,Math.ceil(y+r)); yy++)
+      for (let xx=Math.max(0,Math.floor(x-r)); xx<=Math.min(w-1,Math.ceil(x+r)); xx++){
+        const dd=Math.hypot(xx-x,yy-y); if (dd>r) continue;
+        const p=yy*w+xx, f=Math.min(1,(r-dd)/Math.max(1,r*.3));   // soft rim
+        c.A[p]=Math.round(c.A[p]+(v-c.A[p])*f); } };
+  const stroke=(a,b)=>{ const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/3)); for (let i=1;i<=n;i++) dab(a[0]+(b[0]-a[0])*i/n, a[1]+(b[1]-a[1])*i/n); };
+  cv.addEventListener('pointerdown', e=>{ if (!CL) return; on=true; cv.setPointerCapture(e.pointerId);
+    CL.undo.push(CL.A.slice()); if (CL.undo.length>15) CL.undo.shift();
+    last=pos(e); dab(...last); drawClean(); });
+  cv.addEventListener('pointermove', e=>{ if (!on || !CL) return; const p=pos(e); stroke(last,p); last=p; drawClean(); });
+  const end=()=>{ on=false; last=null; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+})();
+
 // ---------- V2.0 mannequin pipeline: landmarks (nishan) + body mask ----------
 // Every mannequin gets the same set of points. Later (V2.3) a dress photo's points are warped onto these,
 // so one dress fits every mannequin. L/R = left/right side of the picture as you look at it.
@@ -1263,7 +1445,7 @@ function lmOverlay(lm, mask, box, sel){
 // --- editor (owner) ---
 async function startLM(g, v, fresh){
   const b=baseOf(g,v); if (!b) return;
-  state.draft=null; setGender(g); setView(v); state.tab='shop';
+  state.draft=null; CL=null; setGender(g); setView(v); state.tab='shop';
   status('Mannequin ki shakal dhoondh raha hoon…');
   const fm=await floodMask(g,v), lm=(!fresh && b.lm) ? JSON.parse(JSON.stringify(b.lm)) : guessLM(g, fm, b.ar);
   state.lm={g, v, lm, fm, sel:'neck', mask:maskSrc(fm, lm), showMask:true};
