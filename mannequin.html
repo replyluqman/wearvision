@@ -55,6 +55,11 @@
   .pitem img { width:100%; height:100px; object-fit:contain; }
   .pitem .row button { font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
   #stage.editing { cursor:move; touch-action:none; }
+  #stage.marking { cursor:crosshair; touch-action:none; }
+  .lmbox { border:1px solid var(--line); border-radius:10px; padding:4px 12px 12px; margin-top:10px; background:#fbfaf8; }
+  .lmlist { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:4px; }
+  .lmlist button { font:inherit; font-size:12px; text-align:left; border:1px solid var(--line); background:#fff; border-radius:6px; padding:4px 6px; cursor:pointer; }
+  .lmlist button[aria-pressed=true] { border-color:#e8a33d; box-shadow:0 0 0 2px #e8a33d; }
   .status { font-size:13px; color:var(--accent); min-height:18px; }
 </style>
 </head>
@@ -93,6 +98,18 @@
       <h2 style="margin-top:0">1. Mannequin ki photo (ek dafa)</h2>
       <p class="hint">Apne asli mannequin ki <b>khaali</b> (bina kapron ke) photo lo. Phone tripod pe rakho aur jagah, zoom aur roshni yaad rakho: har kapra isi jagah se khinchna hai. Ye photo lagte hi website pe drawing ki jagah asli mannequin dikhega.</p>
       <div class="plist" id="baseSlots"></div>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="showLm"> Mannequin pe nishan dikhao</label>
+      <div id="lmBox" class="lmbox" hidden>
+        <h2 id="lmTitle" style="margin-top:6px">Nishan</h2>
+        <p class="hint">Har nishan ko mannequin pe sahi jagah kheencho. Ya neeche naam chuno aur photo pe tap karo; app agle nishan pe chala jayega. <b>Baayan/daayan = photo mein jo taraf dikhe</b> (mannequin ka apna nahi). Hara rang = mannequin ka hissa (mask).</p>
+        <div class="lmlist" id="lmList"></div>
+        <div class="row" style="justify-content:flex-start;margin-top:8px">
+          <label class="check"><input type="checkbox" id="lmMask" checked> Mask dikhao</label>
+          <button type="button" class="btn" id="lmAuto">Dobara andaza</button>
+          <button type="button" class="btn primary" id="lmSave">Save nishan</button>
+          <button type="button" class="btn" id="lmCancel">Cancel</button>
+        </div>
+      </div>
       <h2>2. Kapre</h2>
       <p class="hint" id="modeHint"></p>
       <p class="hint">Yahan dukaan wala apne kapron ki photo daal ke mannequin pe set karta hai. <b>Behtareen photo:</b> saamne se, sada/white background, kapra hanger ya mannequin pe (aasteen neeche latakti hui). Zameen pe phaila hua (flat-lay) kapra theek nahi baithta.</p>
@@ -850,10 +867,19 @@ const priceTxt = it => it.price ? 'Rs '+esc(it.price) : '';
 function renderStage(){
   const sb=stageBox(state.g);
   $('stage').setAttribute('viewBox', sb.vb); $('stage').style.aspectRatio=sb.ar;
-  $('stage').innerHTML = compose(state.g, worn(), false);
-  $('stage').classList.toggle('editing', !!state.draft);
+  const lm=state.lm;
+  if (lm){   // marking points: the bare mannequin photo + points
+    const b=baseOf(lm.g,lm.v), box={kind:'photo', w:FW, h:FW*b.ar};
+    $('stage').innerHTML = `<image href="${b.src}" x="0" y="0" width="${FW}" height="${f1(box.h)}" preserveAspectRatio="none"/>` + lmOverlay(lm.lm, lm.showMask?lm.mask:null, box, lm.sel);
+  } else {
+    let svg = compose(state.g, worn(), false);
+    if (state.showLm){ const md=mannequinData(state.g, state.view); svg += lmOverlay(md.lm, md.mask, md, null); }
+    $('stage').innerHTML = svg;
+  }
+  $('stage').classList.toggle('editing', !!state.draft && !lm);
+  $('stage').classList.toggle('marking', !!lm);
   const names = worn().filter(Boolean).map(id=>findItem(id)).filter(Boolean).map(it=>it.name||'Nayi product');
-  $('worn').textContent = state.draft ? 'Fitting ho rahi hai: '+(state.draft.name||'Nayi product')
+  $('worn').textContent = lm ? 'Nishan lag rahe hain. Ab: '+LM.find(q=>q[0]==lm.sel)[1] : state.draft ? 'Fitting ho rahi hai: '+(state.draft.name||'Nayi product')
     : names.length ? 'Pehna hua: '+names.join(' + ') : 'Kuch nahi pehna. Koi kapra chuno.';
 }
 function renderTabs(){
@@ -918,7 +944,7 @@ function renderSliders(){
   $('sliders').innerHTML = SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${f[k]}"></label>`).join('');
   $('fitHint').textContent = d.g=='fm' ? `Ye fitting ${state.g=='f'?'Female':'Male'} mannequin ki hai. Doosre mannequin ki fitting ke liye upar Female/Male badlo.` : '';
 }
-const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); };
+const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); renderLMBox(); };
 
 function wear(id){
   const it=findItem(id);
@@ -975,6 +1001,7 @@ $('rand').addEventListener('click', ()=>{
 $('pFile').addEventListener('change', async e=>{
   const file=e.target.files[0]; e.target.value='';
   if (!file) return;
+  state.lm=null;
   status('Photo tayyar ho rahi hai…');
   try {
     if (photoMode(state.g)){
@@ -1104,7 +1131,9 @@ function renderBases(){
   $('baseSlots').innerHTML = SLOTS.map(([g,v,n])=>{ const b=baseOf(g,v);
     return `<div class="pitem">${b?`<img src="${b.src}" alt="">`:'<div class="hint" style="height:100px;display:grid;place-items:center">Photo nahi</div>'}
       <div>${n}</div><div class="row"><label class="btn" style="padding:4px 8px;font-size:12px">${b?'Badlo':'Lagao'}<input type="file" accept="image/*" data-slot="${g}:${v}"></label>
-      ${b?`<button type="button" data-unslot="${g}:${v}">Hatao</button>`:''}</div></div>`; }).join('');
+      ${b?`<button type="button" data-unslot="${g}:${v}">Hatao</button>`:''}</div>
+      ${b?`<div class="row"><button type="button" data-lmslot="${g}:${v}">${b.lm?'Nishan theek karo':'Nishan lagao'}</button></div>
+      <small class="hint">${!b.lm?'Nishan baaqi':b.lmAuto?'Nishan: sirf andaza, check karo':'Nishan ✓'}</small>`:''}</div>`; }).join('');
 }
 $('baseSlots').addEventListener('change', async e=>{
   const slot=e.target.dataset.slot, file=e.target.files[0]; e.target.value='';
@@ -1114,17 +1143,176 @@ $('baseSlots').addEventListener('change', async e=>{
   try {
     const c=await fileToCanvas(file, 1000);
     BASES[g][v]={src:toWebp(c,.9), ar:c.height/c.width, w:c.width, h:c.height};
+    // first guess of the points + mask straight away, then the owner checks them
+    const fm=await floodMask(g,v), lm=guessLM(g, fm, BASES[g][v].ar);
+    Object.assign(BASES[g][v], {lm, mask:maskSrc(fm,lm), lmAuto:true});
     if (!savePhotos()) return;
-    setGender(g); setView(v); fixWorn();
-    status('Mannequin ki photo lag gayi. Ab website pe yahi dikhega.'); renderAll();
+    fixWorn(); await startLM(g, v, false);
   } catch(err){ status('Ye photo khul nahi saki. JPG ya PNG try karo.'); }
 });
 $('baseSlots').addEventListener('click', e=>{
+  const ls=e.target.dataset.lmslot; if (ls){ const [g,v]=ls.split(':'); startLM(g,v,false); return; }
   const slot=e.target.dataset.unslot; if (!slot) return;
+  if (state.lm) state.lm=null;
   const [g,v]=slot.split(':');
   if (!confirm('Ye mannequin photo hatani hai?')) return;
   BASES[g][v]=null; savePhotos(); fixWorn(); renderAll();
 });
+
+// ---------- V2.0 mannequin pipeline: landmarks (nishan) + body mask ----------
+// Every mannequin gets the same set of points. Later (V2.3) a dress photo's points are warped onto these,
+// so one dress fits every mannequin. L/R = left/right side of the picture as you look at it.
+const LM = [['neck','Gardan (beech)'],['shL','Kandha baayan'],['shR','Kandha daayan'],['axL','Bagal baayan'],['axR','Bagal daayan'],
+  ['elL','Kohni baayan'],['elR','Kohni daayan'],['wrL','Kalai baayan'],['wrR','Kalai daayan'],['waL','Kamar baayan'],['waR','Kamar daayan'],
+  ['hiL','Hip baayan'],['hiR','Hip daayan'],['crotch','Taangon ka jor'],['knL','Ghutna baayan'],['knR','Ghutna daayan'],['anL','Takhna baayan'],['anR','Takhna daayan']];
+const LM_LINES = [['neck','shL'],['neck','shR'],['shL','elL'],['elL','wrL'],['shR','elR'],['elR','wrR'],['shL','axL'],['shR','axR'],['axL','waL'],['axR','waR'],
+  ['waL','hiL'],['waR','hiR'],['hiL','crotch'],['hiR','crotch'],['hiL','knL'],['knL','anL'],['hiR','knR'],['knR','anR']];
+// drawn mannequin: points come straight from the body model
+function svgLM(g){
+  const B=BODY[g], tip=shoulderTip(B), ay=B.arm[0][1]+B.arm[0][2]*2, out={};
+  const two=(k,x,y)=>{ out[k+'L']=[-x,y]; out[k+'R']=[x,y]; };
+  out.neck=[0,B.neck.base]; two('sh',tip[0],tip[1]); two('ax',halfAt(B,ay),ay);
+  two('el',B.arm[2][0],B.arm[2][1]); two('wr',B.arm[5][0],B.arm[5][1]);
+  two('wa',halfAt(B,B.waist),B.waist); two('hi',halfAt(B,410),410); out.crotch=[0,478];
+  two('kn',B.leg[2][0],B.leg[2][1]); two('an',B.leg[4][0],B.leg[4][1]);
+  return out;
+}
+// what V2.3 will use: the mannequin on screen right now, in stage units
+function mannequinData(g, v){
+  const b=photoMode(g) && baseOf(g,v);
+  if (b) return {kind:'photo', lm:b.lm||null, mask:b.mask||null, w:FW, h:FW*b.ar};
+  return {kind:'svg', lm:svgLM(g), mask:null, x0:-160, y0:20, w:320, h:870};
+}
+const MW = 250;   // body mask width (small: it's only a guide)
+// background = connected to the frame edge, close to the edge colour, and no hard edge on the way
+async function floodMask(g, v){
+  const b=baseOf(g,v), img=await loadImg(b.src), w=MW, h=Math.round(MW*b.ar);
+  const c=document.createElement('canvas'); c.width=w; c.height=h; const x2=c.getContext('2d'); x2.drawImage(img,0,0,w,h);
+  const d=x2.getImageData(0,0,w,h).data, n=w*h;
+  let br=0,bg=0,bb=0,bc=0; const edge=[];
+  for (let x=0;x<w;x++) edge.push(x,(h-1)*w+x);
+  for (let y=0;y<h;y++) edge.push(y*w,y*w+w-1);
+  for (const p of edge){ br+=d[p*4]; bg+=d[p*4+1]; bb+=d[p*4+2]; bc++; }
+  br/=bc; bg/=bc; bb/=bc;
+  const far=p=>{ const i=p*4, r=d[i]-br, gg=d[i+1]-bg, bl=d[i+2]-bb; return r*r+gg*gg+bl*bl; };
+  const step=(p,q)=>{ const i=p*4, j=q*4; return Math.abs(d[i]-d[j])+Math.abs(d[i+1]-d[j+1])+Math.abs(d[i+2]-d[j+2]); };
+  const bgm=new Uint8Array(n), st=[];
+  // tight limits: a white mannequin's shaded side can be almost the wall colour, so only small steps may spread
+  const FAR=32, STEP=9;   // tested on light, dark, white and gradient walls
+  for (const p of edge) if (!bgm[p] && far(p)<70*70){ bgm[p]=1; st.push(p); }
+  while (st.length){ const p=st.pop(), x=p%w;
+    for (const q of [x>0?p-1:-1, x<w-1?p+1:-1, p-w, p+w]){
+      if (q<0||q>=n||bgm[q]) continue;
+      if (step(p,q)<STEP && far(q)<FAR*FAR){ bgm[q]=1; st.push(q); } } }
+  let m=bgm.map(v=>v?0:1);
+  m=dilate(erode(m,w,h,1),w,h,1);
+  const R=regions(m,w,h,1), big=R.sizes.indexOf(Math.max(0,...R.sizes));
+  for (let p=0;p<n;p++) if (m[p] && R.lab[p]!==big) m[p]=0;
+  const H=regions(m,w,h,0), out=new Set();
+  for (let x=0;x<w;x++){ out.add(H.lab[x]); out.add(H.lab[(h-1)*w+x]); }
+  for (let y=0;y<h;y++){ out.add(H.lab[y*w]); out.add(H.lab[y*w+w-1]); }
+  for (let p=0;p<n;p++) if (!m[p] && !out.has(H.lab[p])) m[p]=1;
+  let cnt=0; for (let p=0;p<n;p++) cnt+=m[p];
+  return {m, w, h, ok: cnt>n*.03 && cnt<n*.7};
+}
+// first guess: the drawn mannequin's points stretched over the found body (head top to feet)
+function guessLM(g, fm, ar){
+  const H=FW*ar, k=FW/fm.w, B=BODY[g], top=B.head.cy-B.head.ry, foot=B.leg.at(-1)[1];
+  let y0=fm.h, y1=-1, sx=0, sc=0;
+  if (fm.ok) for (let y=0;y<fm.h;y++) for (let x=0;x<fm.w;x++) if (fm.m[y*fm.w+x]){ if (y<y0) y0=y; y1=y; sx+=x; sc++; }
+  const T = fm.ok ? {cx:sx/sc*k, top:y0*k, bot:(y1+1)*k} : {cx:FW/2, top:H*.06, bot:H*.96};
+  const s=(T.bot-T.top)/(foot-top), out={}, base=svgLM(g);
+  for (const [key] of LM){ const [x,y]=base[key]; out[key]=[Math.round(T.cx+x*s), Math.round(T.top+(y-top)*s)]; }
+  return out;
+}
+// rough body shape from the points (thick strokes), used to cut away background the flood fill kept
+function priorMask(lm, w, h){
+  const c=document.createElement('canvas'); c.width=w; c.height=h; const g=c.getContext('2d'), k=w/FW;
+  const P=key=>[lm[key][0]*k, lm[key][1]*k], shw=Math.hypot(lm.shR[0]-lm.shL[0], lm.shR[1]-lm.shL[1])*k;
+  const hw=Math.hypot(lm.hiR[0]-lm.hiL[0], lm.hiR[1]-lm.hiL[1])*k, mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
+  g.fillStyle=g.strokeStyle='#000'; g.lineCap=g.lineJoin='round';
+  g.beginPath(); for (const key of ['shL','shR','axR','waR','hiR','crotch','hiL','waL','axL']) g.lineTo(...P(key)); g.closePath(); g.fill();
+  const [nx,ny]=P('neck'); g.beginPath(); g.ellipse(nx, ny-.55*shw, .3*shw, .4*shw, 0, 0, 7); g.fill();
+  g.lineWidth=.2*shw; g.beginPath(); g.moveTo(nx,ny-.3*shw); g.lineTo(nx,ny); g.stroke();
+  const line=(pts,lw)=>{ g.lineWidth=lw; g.beginPath(); pts.forEach(p=>g.lineTo(...p)); g.stroke(); };
+  line([P('shL'),P('elL'),P('wrL')], .22*shw); line([P('shR'),P('elR'),P('wrR')], .22*shw);
+  line([mid(P('hiL'),P('crotch')),P('knL'),P('anL')], .5*hw); line([mid(P('hiR'),P('crotch')),P('knR'),P('anR')], .5*hw);
+  const d=g.getImageData(0,0,w,h).data, m=new Uint8Array(w*h);
+  for (let p=0;p<w*h;p++) m[p]=d[p*4+3]>0?1:0;
+  return dilate(m,w,h,Math.round(w*.03));
+}
+// final mask = flood result inside the point shape (or just the point shape if the flood failed); stored as a small PNG
+function maskSrc(fm, lm){
+  const pr=priorMask(lm, fm.w, fm.h), c=document.createElement('canvas'); c.width=fm.w; c.height=fm.h;
+  const g=c.getContext('2d'), im=g.createImageData(fm.w,fm.h);
+  for (let p=0;p<fm.w*fm.h;p++){ const on = pr[p] && (!fm.ok || fm.m[p]); im.data[p*4]=31; im.data[p*4+1]=111; im.data[p*4+2]=92; im.data[p*4+3]=on?255:0; }
+  g.putImageData(im,0,0); return c.toDataURL('image/png');
+}
+// overlay: mask tint, skeleton, points (selected one bigger, with its name)
+function lmOverlay(lm, mask, box, sel){
+  if (!lm) return '';
+  const u=box.w/1000, r=10*u*(box.kind=='svg'?3:1), sw=3*u*(box.kind=='svg'?3:1), fs=26*u*(box.kind=='svg'?3:1);
+  let s = mask ? `<image href="${mask}" x="${box.x0||0}" y="${box.y0||0}" width="${box.w}" height="${f1(box.h)}" preserveAspectRatio="none" opacity=".35"/>` : '';
+  s += LM_LINES.map(([a,b])=>`<line x1="${lm[a][0]}" y1="${lm[a][1]}" x2="${lm[b][0]}" y2="${lm[b][1]}" stroke="#1f6f5c" stroke-width="${f1(sw)}" opacity=".8"/>`).join('');
+  s += LM.map(([k])=>{ const [x,y]=lm[k], on=k==sel;
+    return `<circle cx="${x}" cy="${y}" r="${f1(on?r*1.6:r)}" fill="${on?'#e8a33d':'#fff'}" stroke="#1f6f5c" stroke-width="${f1(sw)}"/>`; }).join('');
+  if (sel && lm[sel]){ const [x,y]=lm[sel], name=LM.find(q=>q[0]==sel)[1], left=x>box.w/2+(box.x0||0);
+    s += `<text x="${f1(x+(left?-1:1)*r*2.2)}" y="${f1(y+fs*.35)}" text-anchor="${left?'end':'start'}" font-size="${f1(fs)}" font-weight="600" fill="#1d1d1f" stroke="#fff" stroke-width="${f1(fs*.25)}" paint-order="stroke">${name}</text>`; }
+  return `<g class="lm">${s}</g>`;
+}
+// --- editor (owner) ---
+async function startLM(g, v, fresh){
+  const b=baseOf(g,v); if (!b) return;
+  state.draft=null; setGender(g); setView(v); state.tab='shop';
+  status('Mannequin ki shakal dhoondh raha hoon…');
+  const fm=await floodMask(g,v), lm=(!fresh && b.lm) ? JSON.parse(JSON.stringify(b.lm)) : guessLM(g, fm, b.ar);
+  state.lm={g, v, lm, fm, sel:'neck', mask:maskSrc(fm, lm), showMask:true};
+  status(fm.ok ? 'Har nishan mannequin pe sahi jagah hai? Ghalat ho to kheencho, ya neeche naam chun ke photo pe tap karo.'
+    : 'Mannequin background se alag nahi ho saka (sada deewar behtar hai). Nishan haath se theek kar do, mask unhi se banega.');
+  renderAll();
+}
+function renderLMBox(){
+  const e=state.lm; $('lmBox').hidden=!e; if (!e) return;
+  $('lmTitle').textContent = 'Nishan: '+(e.g=='f'?'Female':'Male')+' · '+(e.v=='front'?'Saamne':'Peeche');
+  $('lmList').innerHTML = LM.map(([k,n],i)=>`<button type="button" data-lm="${k}" aria-pressed="${k==e.sel}">${i+1}. ${n}</button>`).join('');
+  $('lmMask').checked = e.showMask;
+}
+const lmNext = k => { const i=LM.findIndex(q=>q[0]==k); return LM[(i+1)%LM.length][0]; };
+function endLM(save){
+  const e=state.lm; if (!e) return;
+  if (save){
+    const b=baseOf(e.g,e.v); b.lm=e.lm; b.mask=maskSrc(e.fm, e.lm); b.lmAuto=false;
+    if (!savePhotos()) return;
+    status('Nishan save ho gaye ✓ Ab is mannequin pe kapre khud fit ho sakenge (agla version).');
+  } else status('');
+  state.lm=null; renderAll();
+}
+$('lmList').addEventListener('click', e=>{ const k=e.target.closest('[data-lm]')?.dataset.lm; if (!k||!state.lm) return; state.lm.sel=k; renderStage(); renderLMBox(); });
+$('lmMask').addEventListener('change', e=>{ if (state.lm){ state.lm.showMask=e.target.checked; renderStage(); } });
+$('lmAuto').addEventListener('click', ()=>{ const e=state.lm; if (!e) return; e.lm=guessLM(e.g, e.fm, baseOf(e.g,e.v).ar); e.mask=maskSrc(e.fm,e.lm); renderStage(); });
+$('lmSave').addEventListener('click', ()=>endLM(true));
+$('lmCancel').addEventListener('click', ()=>endLM(false));
+$('showLm').addEventListener('change', e=>{ state.showLm=e.target.checked; renderStage(); });
+// tap = put the selected point there and go to the next; drag a point to move it
+(function(){
+  const svg=$('stage'); let drag=null;
+  const pt = e => { const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  svg.addEventListener('pointerdown', e=>{
+    const s=state.lm; if (!s) return;
+    e.stopImmediatePropagation();
+    const q=pt(e); let best=null, bd=(FW*.025)**2;
+    for (const [k] of LM){ const [x,y]=s.lm[k], d=(x-q.x)**2+(y-q.y)**2; if (d<bd){ bd=d; best=k; } }
+    if (best){ s.sel=best; drag=best; svg.setPointerCapture(e.pointerId); }
+    else { s.lm[s.sel]=[Math.round(q.x),Math.round(q.y)]; s.mask=maskSrc(s.fm,s.lm); s.sel=lmNext(s.sel); }
+    renderStage(); renderLMBox();
+  }, true);
+  svg.addEventListener('pointermove', e=>{
+    if (!drag || !state.lm) return; e.stopImmediatePropagation();
+    const q=pt(e); state.lm.lm[drag]=[Math.round(q.x),Math.round(q.y)]; renderStage();
+  }, true);
+  const end=e=>{ if (!drag) return; e.stopImmediatePropagation(); drag=null; const s=state.lm; if (s){ s.mask=maskSrc(s.fm,s.lm); renderStage(); } };
+  svg.addEventListener('pointerup', end, true); svg.addEventListener('pointercancel', end, true);
+})();
 
 // drag the photo on the mannequin to move it, wheel to resize
 (function(){
