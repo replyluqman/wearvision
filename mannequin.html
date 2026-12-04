@@ -58,6 +58,8 @@
   #stage.marking { cursor:crosshair; touch-action:none; }
   .cview { display:block; margin:0 auto; max-width:100%; max-height:60vh; touch-action:none; cursor:crosshair; border-radius:8px;
     background:repeating-conic-gradient(#e9e7e2 0 25%, #fff 0 50%) 0 0/16px 16px; }
+  .dlmsvg { display:block; margin:0 auto; width:100%; overflow:visible; max-height:55vh; touch-action:none; cursor:crosshair; border-radius:8px;
+    background:repeating-conic-gradient(#e9e7e2 0 25%, #fff 0 50%) 0 0/16px 16px; }
   .lmbox { border:1px solid var(--line); border-radius:10px; padding:4px 12px 12px; margin-top:10px; background:#fbfaf8; }
   .lmlist { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:4px; }
   .lmlist button { font:inherit; font-size:12px; text-align:left; border:1px solid var(--line); background:#fff; border-radius:6px; padding:4px 6px; cursor:pointer; }
@@ -145,6 +147,13 @@
           <label class="f">Qeemat (Rs) <input type="text" id="pPrice" inputmode="numeric" placeholder="2499"></label>
           <label class="f">Qisam <select id="pCat"><option value="top">Top (shirt, kurta, hoodie)</option><option value="bottom">Bottom (pant, shalwar, skirt)</option><option value="full">Dress (poora)</option></select></label>
           <label class="f">Kis ke liye <select id="pG"><option value="f">Female</option><option value="m">Male</option><option value="fm">Dono</option></select></label>
+        </div>
+        <div id="dlmBox" hidden>
+          <h2>Dress ke nishan</h2>
+          <p class="hint">Inhi nishano se dress mannequin pe khud fit hogi (agla version). Ghalat nishan ko kheencho, ya neeche naam chun ke dress pe tap karo. <b>Baayan/daayan = photo mein jo taraf dikhe.</b> <span id="dlmInfo"></span></p>
+          <svg id="dlmSvg" class="dlmsvg" role="img" aria-label="Dress ke nishan"></svg>
+          <div class="lmlist" id="dlmList"></div>
+          <div class="row" style="justify-content:flex-start;margin-top:6px"><button type="button" class="btn" id="dlmAuto">Dobara andaza</button></div>
         </div>
         <div class="row" style="justify-content:flex-start;margin-top:10px">
           <label class="btn">Back photo (optional) <input type="file" accept="image/*" id="pFileBack"></label>
@@ -965,7 +974,7 @@ function renderSliders(){
   $('sliders').innerHTML = SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${f[k]}"></label>`).join('');
   $('fitHint').textContent = d.g=='fm' ? `Ye fitting ${state.g=='f'?'Female':'Male'} mannequin ki hai. Doosre mannequin ki fitting ke liye upar Female/Male badlo.` : '';
 }
-const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); renderLMBox(); renderClean(); };
+const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); renderLMBox(); renderClean(); renderDLM(); };
 
 function wear(id){
   const it=findItem(id);
@@ -1065,9 +1074,11 @@ function draftField(){
   const d=state.draft; if (!d) return;
   d.name=$('pName').value.trim(); d.price=$('pPrice').value.replace(/[^\d,]/g,'');
   const cat=$('pCat').value, g=$('pG').value;
-  if (cat!=d.cat){ d.cat=cat; d.fit={}; }
+  const catChanged = cat!=d.cat;
+  if (catChanged){ d.cat=cat; d.fit={}; }
   if (!d.frame) d.g=g;
   if (!d.g.includes(state.g)) setGender(d.g[0]);
+  if (catChanged && d.clean) return autoDressLM(d, true).then(renderAll);
   renderAll();
 }
 ['pName','pPrice'].forEach(id=>$(id).addEventListener('change', draftField));
@@ -1100,7 +1111,7 @@ $('pSave').addEventListener('click', ()=>{
   const d=state.draft; if (!d) return;
   d.name=$('pName').value.trim()||'Product'; d.price=$('pPrice').value.replace(/[^\d,]/g,'');
   if (!d.frame) for (const g of d.g) d.fit[g]=fitOf(d,g);
-  const {isNew, _shot, _shotB, ...item} = d;
+  const {isNew, _shot, _shotB, dsel, ...item} = d;
   const i=PHOTOS.findIndex(p=>p.id==item.id);
   if (i>=0) PHOTOS[i]=item; else PHOTOS.unshift(item);
   if (!savePhotos()) return;
@@ -1118,7 +1129,8 @@ $('pList').addEventListener('click', e=>{
     state.draft=JSON.parse(JSON.stringify(p));
     if (!p.g.includes(state.g)) setGender(p.g[0]);
     if (p.frame) setView('front');
-    status('Fitting badlo, phir Save.'); renderAll();
+    status('Fitting badlo, phir Save.');
+    if (state.draft.clean && !state.draft.dlm) autoDressLM(state.draft, true).then(renderAll); else renderAll();
   }
   if (del){
     const p=PHOTOS.find(x=>x.id==del);
@@ -1179,6 +1191,148 @@ $('baseSlots').addEventListener('click', e=>{
   if (!confirm('Ye mannequin photo hatani hai?')) return;
   BASES[g][v]=null; savePhotos(); fixWorn(); renderAll();
 });
+
+// ---------- V2.2 dress points (nishan): found from the dress outline, owner fixes ----------
+// Same names as the mannequin points where they meet the body, so V2.3 can pull each one onto the mannequin.
+// Dress units: x 0..1000 across the cleaned dress picture, y 0..1000*ar.
+const DLM = {
+  top:  [['neck','Gala (beech)'],['shL','Kandha baayan'],['shR','Kandha daayan'],['axL','Bagal baayan'],['axR','Bagal daayan'],
+         ['cuL','Aasteen ka sira baayan'],['cuR','Aasteen ka sira daayan'],['waL','Kamar baayan'],['waR','Kamar daayan'],['heL','Daaman baayan'],['heR','Daaman daayan']],
+  bottom:[['waL','Kamar baayan'],['waR','Kamar daayan'],['hiL','Hip baayan'],['hiR','Hip daayan'],['crotch','Taangon ka jor'],
+         ['knL','Ghutna baayan'],['knR','Ghutna daayan'],['anL','Paincha baayan'],['anR','Paincha daayan']],
+  skirt:[['waL','Kamar baayan'],['waR','Kamar daayan'],['hiL','Hip baayan'],['hiR','Hip daayan'],['heL','Daaman baayan'],['heR','Daaman daayan']],
+};
+DLM.full = [...DLM.top.slice(0,9), ['hiL','Hip baayan'],['hiR','Hip daayan'], ...DLM.top.slice(9)];
+const DLM_LINES = {
+  top:[['neck','shL'],['neck','shR'],['shL','cuL'],['shR','cuR'],['shL','axL'],['shR','axR'],['axL','waL'],['axR','waR'],['waL','heL'],['waR','heR'],['heL','heR']],
+  full:[['neck','shL'],['neck','shR'],['shL','cuL'],['shR','cuR'],['shL','axL'],['shR','axR'],['axL','waL'],['axR','waR'],['waL','hiL'],['waR','hiR'],['hiL','heL'],['hiR','heR'],['heL','heR']],
+  bottom:[['waL','waR'],['waL','hiL'],['waR','hiR'],['hiL','crotch'],['hiR','crotch'],['hiL','knL'],['knL','anL'],['hiR','knR'],['knR','anR']],
+  skirt:[['waL','waR'],['waL','hiL'],['waR','hiR'],['hiL','heL'],['hiR','heR'],['heL','heR']],
+};
+async function dressAlpha(src){
+  const img=await loadImg(src), k=Math.min(1, 400/Math.max(img.width,img.height));   // 400px is plenty for points
+  const w=Math.max(1,Math.round(img.width*k)), h=Math.max(1,Math.round(img.height*k));
+  const c=document.createElement('canvas'); c.width=w; c.height=h; const g=c.getContext('2d'); g.drawImage(img,0,0,w,h);
+  const d=g.getImageData(0,0,w,h).data, m=new Uint8Array(w*h); for (let p=0;p<w*h;p++) m[p]=d[p*4+3]>110?1:0;
+  return {m, w, h};
+}
+// read the outline row by row and place the points; set = top | full | bottom | skirt
+function guessDressLM(M, set){
+  const {m,w,h}=M, U=1000/w, on=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&m[y*w+x]===1;
+  let sx=0, sc=0; for (let p=0;p<w*h;p++) if (m[p]){ sx+=p%w; sc++; }
+  const cx=Math.round(sc?sx/sc:w/2);
+  const run=(y,x=cx)=>{   // the filled stretch of row y around column x (nearest one if x is in a gap)
+    let s=x; if (!on(s,y)){ let k=1; while (k<w && !on(x-k,y) && !on(x+k,y)) k++; if (k>=w) return null; s=on(x-k,y)?x-k:x+k; }
+    let a=s, b=s; while (on(a-1,y)) a--; while (on(b+1,y)) b++; return [a,b]; };
+  const rows=[]; for (let y=0;y<h;y++){ const r=run(y); if (r) rows.push(y); }
+  const top=rows[0]??0, bot=rows.at(-1)??h-1, H=bot-top+1;
+  const P=(x,y)=>[Math.round(x*U), Math.round(y*U)], out={};
+  const edges=y=>{ y=Math.max(top,Math.min(bot,Math.round(y))); return run(y)||[cx-5,cx+5]; };
+  const firstDown=(x,y0)=>{ for (let y=Math.max(0,y0);y<h;y++) if (on(x,y)) return y; return y0; };
+  if (set=='bottom' || set=='skirt'){
+    const wa=edges(top+H*.02); out.waL=P(wa[0],top+H*.02); out.waR=P(wa[1],top+H*.02);
+    // crotch = where the middle column first turns empty (gap between the legs)
+    // (the gap starts as a 1px slit, so check one column but make sure it stays empty below)
+    let cr=-1; const run2=Math.max(2,Math.round(H*.05));
+    for (let y=top+Math.round(H*.15); y<bot; y++) if (!on(cx,y)){ let ok=true; for (let k=1;k<=run2 && y+k<=bot;k++) if (on(cx,y+k)){ ok=false; break; } if (ok){ cr=y; break; } }
+    if (set=='bottom'){
+      if (cr<0) cr=top+Math.round(H*.33);
+      const hy=top+(cr-top)*.6, hi=edges(hy); out.hiL=P(hi[0],hy); out.hiR=P(hi[1],hy); out.crotch=P(cx,cr);
+      const by=bot-Math.round(H*.01), L=run(by,Math.round((hi[0]+cx)/2))||[hi[0],cx], R=run(by,Math.round((hi[1]+cx)/2))||[cx,hi[1]];
+      out.anL=P((L[0]+L[1])/2,by); out.anR=P((R[0]+R[1])/2,by);
+      const ly=cr+Math.round(H*.02), LL=run(ly,Math.round((hi[0]+cx)/2))||L, RR=run(ly,Math.round((hi[1]+cx)/2))||R;
+      const ky=(cr+by)/2; out.knL=P(((LL[0]+LL[1])/2+(L[0]+L[1])/2)/2,ky); out.knR=P(((RR[0]+RR[1])/2+(R[0]+R[1])/2)/2,ky);
+    } else {
+      const hy=top+H*.22, hi=edges(hy); out.hiL=P(hi[0],hy); out.hiR=P(hi[1],hy);
+      const he=edges(bot-H*.01); out.heL=P(he[0],bot); out.heR=P(he[1],bot);
+    }
+    return out;
+  }
+  // tops and dresses: the body (torso) is the stretch around the middle at 55-80% height
+  const band=[]; for (let y=Math.round(top+H*.55); y<=top+H*.8; y++){ const r=run(y); if (r) band.push(r); }
+  const med=a=>a.slice().sort((p,q)=>p-q)[a.length>>1];
+  let tL=band.length?med(band.map(r=>r[0])):cx-w*.25, tR=band.length?med(band.map(r=>r[1])):cx+w*.25;
+  const tw=tR-tL;
+  out.neck=P(cx, firstDown(cx, top));
+  const syL=firstDown(Math.round(tL+tw*.04), top), syR=firstDown(Math.round(tR-tw*.04), top);
+  out.shL=P(tL+tw*.04, syL); out.shR=P(tR-tw*.04, syR);
+  // armpit = first row below the shoulder where the stretch around the middle no longer reaches past the body edge
+  const sy=Math.max(syL,syR), tol=tw*.04;
+  let ay=-1; for (let y=sy+Math.round(H*.03); y<top+H*.6; y++){ const r=run(y); if (r && r[0]>=tL-tol && r[1]<=tR+tol){ ay=y; break; } }
+  const sleeveless = ay>=0 && ay<sy+H*.05;
+  if (sleeveless){   // armhole: the row where the side edge comes in the most; flat side = a fixed guess
+    let best=-1, bx=-Infinity; const y1=Math.min(top+H*.6, sy+tw*.6);
+    for (let y=sy; y<y1; y++){ const r=run(y); if (!r) continue; const inward=(r[0]-tL)+(tR-r[1]); if (inward>bx){ bx=inward; best=y; } }
+    ay = bx>tw*.04 ? best : sy+Math.round(tw*.3);
+  }
+  if (ay<0) ay=sy+Math.round(tw*.42);
+  if (sleeveless){   // straps: shoulder = outer top corner of each strap
+    const yb=Math.round(top+Math.max(2,(ay-top)*.15)); let lx=w, rx=-1, ly=top, ry=top;
+    for (let y=top;y<=yb;y++) for (let x=0;x<w;x++) if (m[y*w+x]){ if (x<lx){ lx=x; ly=y; } if (x>rx){ rx=x; ry=y; } }
+    if (rx>=0){ out.shL=P(lx,ly); out.shR=P(rx,ry); }
+  }
+  out.axL=P(tL, ay); out.axR=P(tR, ay);
+  // sleeve end = the filled pixel outside the body edge farthest from the shoulder (none = sleeveless)
+  const far=(side)=>{ const shx=side<0?tL:tR; let best=null, bd=-1;
+    for (let y=top;y<=bot;y++) for (let x=0;x<w;x++){ if (!m[y*w+x]) continue; if (side<0 ? x>=tL-tol : x<=tR+tol) continue;
+      const d=(x-shx)**2+(y-sy)**2; if (d>bd){ bd=d; best=[x,y]; } }
+    return best; };
+  for (const [k,side,shx] of [['cuL',-1,tL],['cuR',1,tR]]){
+    const f=sleeveless?null:far(side);
+    if (!f){ out[k]=P(shx+side*tw*.02, ay); continue; }
+    // centre of the cuff: average of the sleeve pixels almost as far from the shoulder as the farthest one
+    const D=Math.hypot(f[0]-shx, f[1]-sy), band=Math.max(2, tw*.07);
+    let ax=0, ayy=0, n=0;
+    for (let y=top;y<=bot;y++) for (let x=0;x<w;x++){ if (!m[y*w+x] || (side<0 ? x>=tL-tol : x<=tR+tol)) continue;
+      if (Math.hypot(x-shx, y-sy) >= D-band){ ax+=x; ayy+=y; n++; } }
+    out[k]=P(n?ax/n:f[0], n?ayy/n:f[1]);
+  }
+  const wy=Math.min(ay+tw*.85, bot-H*.06), wa=edges(wy); out.waL=P(wa[0],wy); out.waR=P(wa[1],wy);
+  if (set=='full'){ const hy=Math.min(wy+tw*.6, bot-H*.04), hi=edges(hy); out.hiL=P(hi[0],hy); out.hiR=P(hi[1],hy); }
+  const he=edges(bot-H*.01); out.heL=P(he[0],bot); out.heR=P(he[1],bot);
+  return out;
+}
+// legs at the bottom (gap in the middle that runs to the hem) = trousers
+function hasLegs(M){
+  const {m,w,h}=M; let sx=0,sc=0,top=h,bot=0;
+  for (let p=0;p<w*h;p++) if (m[p]){ sx+=p%w; sc++; const y=(p/w)|0; if (y<top) top=y; bot=y; }
+  const cx=Math.round(sc?sx/sc:w/2); let gap=0;
+  for (let y=Math.round(top+(bot-top)*.5); y<=bot; y++) if (!m[y*w+cx]) gap++;
+  return gap > (bot-top)*.4;
+}
+const dressSet = d => d.cat=='bottom' ? (d.dset=='skirt'?'skirt':'bottom') : d.cat=='full' ? 'full' : 'top';
+async function autoDressLM(d, keepCat){
+  const M=await dressAlpha(d.src);
+  if (!keepCat && hasLegs(M)) d.cat='bottom';
+  d.dset = d.cat=='bottom' ? (hasLegs(M)?'bottom':'skirt') : d.cat;
+  d.dlm = guessDressLM(M, dressSet(d)); d.dlmAuto=true; d.dsel=DLM[dressSet(d)][0][0];
+}
+function renderDLM(){
+  const d=state.draft, on=!!(d && d.clean && d.dlm); $('dlmBox').hidden=!on; if (!on) return;
+  const set=dressSet(d), keys=DLM[set], box={kind:'dress', w:1000, h:1000*d.ar};
+  if (!keys.some(q=>q[0]==d.dsel)) d.dsel=keys[0][0];
+  $('dlmSvg').setAttribute('viewBox', `0 0 1000 ${f1(box.h)}`);
+  $('dlmSvg').innerHTML = `<image href="${d.src}" x="0" y="0" width="1000" height="${f1(box.h)}" preserveAspectRatio="none"/>` + lmOverlay(d.dlm, null, box, d.dsel, keys, DLM_LINES[set]);
+  $('dlmList').innerHTML = keys.map(([k,n],i)=>`<button type="button" data-dlm="${k}" aria-pressed="${k==d.dsel}">${i+1}. ${n}</button>`).join('');
+  $('dlmInfo').textContent = d.dlmAuto ? 'Ye andaza hai: har nishan check karo.' : 'Nishan theek kiye hue ✓';
+}
+$('dlmList').addEventListener('click', e=>{ const k=e.target.closest('[data-dlm]')?.dataset.dlm, d=state.draft; if (!k||!d) return; d.dsel=k; renderDLM(); });
+$('dlmAuto').addEventListener('click', async ()=>{ const d=state.draft; if (!d||!d.clean) return; await autoDressLM(d, true); renderDLM(); });
+(function(){
+  const svg=$('dlmSvg'); let drag=null;
+  const pt = e => { const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  svg.addEventListener('pointerdown', e=>{
+    const d=state.draft; if (!d || !d.dlm) return;
+    const keys=DLM[dressSet(d)], q=pt(e); let best=null, bd=25**2;
+    for (const [k] of keys){ const [x,y]=d.dlm[k], dd=(x-q.x)**2+(y-q.y)**2; if (dd<bd){ bd=dd; best=k; } }
+    if (best){ d.dsel=best; drag=best; svg.setPointerCapture(e.pointerId); }
+    else { d.dlm[d.dsel]=[Math.round(q.x),Math.round(q.y)]; const i=keys.findIndex(q=>q[0]==d.dsel); d.dsel=keys[(i+1)%keys.length][0]; }
+    d.dlmAuto=false; renderDLM();
+  });
+  svg.addEventListener('pointermove', e=>{ const d=state.draft; if (!drag || !d) return; const q=pt(e); d.dlm[drag]=[Math.round(q.x),Math.round(q.y)]; renderDLM(); });
+  const end=()=>{ drag=null; };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+})();
 
 // ---------- V2.1 dress photo cleaning: any photo -> clean transparent dress ----------
 // steps: resize -> straighten + white balance -> background removal (free u2netp AI in the browser, or flood fill) -> brush fixes
@@ -1303,7 +1457,7 @@ $('cAI').addEventListener('click', ()=>cleanAuto('ai'));
 $('cFlood').addEventListener('click', ()=>cleanAuto('flood'));
 $('cUndo').addEventListener('click', ()=>{ if (CL && CL.undo.length){ CL.A=CL.undo.pop(); drawClean(); } });
 $('cCancel').addEventListener('click', ()=>{ CL=null; status(''); renderAll(); });
-$('cDone').addEventListener('click', ()=>{
+$('cDone').addEventListener('click', async ()=>{
   const c=CL; if (!c) return;
   if (c.busy || c.pendingPrep){ status('Thora ruko, background abhi hat raha hai…'); return; }
   const w=c.work.width, h=c.work.height, o=document.createElement('canvas'); o.width=w; o.height=h; const g=o.getContext('2d');
@@ -1315,8 +1469,9 @@ $('cDone').addEventListener('click', ()=>{
   const k=Math.min(1, 900/Math.max(t.width,t.height));
   if (k<1){ const s=document.createElement('canvas'); s.width=Math.round(t.width*k); s.height=Math.round(t.height*k); s.getContext('2d').drawImage(t,0,0,s.width,s.height); t=s; }
   const ar=t.height/t.width;
-  state.draft={id:'p_'+Date.now().toString(36), name:c.name, price:'', cat: ar>1.9?'bottom':'top', g:state.g, src:toWebp(t,.82), ar, fit:{}, isNew:true, clean:true};
-  CL=null;
+  const draft={id:'p_'+Date.now().toString(36), name:c.name, price:'', cat: ar>1.9?'bottom':'top', g:state.g, src:toWebp(t,.82), ar, fit:{}, isNew:true, clean:true};
+  await autoDressLM(draft, false);
+  state.draft=draft; CL=null;
   status(photoMode(state.g)
     ? 'Dress saaf ho gayi ✓ Asli mannequin pe ye khud fit hogi agle versions (V2.2–V2.3) mein. Abhi naam/qeemat likh ke Save kar sakte ho.'
     : 'Dress saaf ho gayi ✓ Ab mannequin pe kheench ke fit karo, naam aur qeemat likho, phir Save.');
@@ -1431,14 +1586,14 @@ function maskSrc(fm, lm){
   g.putImageData(im,0,0); return c.toDataURL('image/png');
 }
 // overlay: mask tint, skeleton, points (selected one bigger, with its name)
-function lmOverlay(lm, mask, box, sel){
+function lmOverlay(lm, mask, box, sel, keys=LM, lines=LM_LINES){
   if (!lm) return '';
-  const u=box.w/1000, r=10*u*(box.kind=='svg'?3:1), sw=3*u*(box.kind=='svg'?3:1), fs=26*u*(box.kind=='svg'?3:1);
+  const k=box.kind=='svg'?3:box.kind=='dress'?2.2:1, u=box.w/1000, r=10*u*k, sw=3*u*k, fs=26*u*k;
   let s = mask ? `<image href="${mask}" x="${box.x0||0}" y="${box.y0||0}" width="${box.w}" height="${f1(box.h)}" preserveAspectRatio="none" opacity=".35"/>` : '';
-  s += LM_LINES.map(([a,b])=>`<line x1="${lm[a][0]}" y1="${lm[a][1]}" x2="${lm[b][0]}" y2="${lm[b][1]}" stroke="#1f6f5c" stroke-width="${f1(sw)}" opacity=".8"/>`).join('');
-  s += LM.map(([k])=>{ const [x,y]=lm[k], on=k==sel;
+  s += lines.filter(([a,b])=>lm[a]&&lm[b]).map(([a,b])=>`<line x1="${lm[a][0]}" y1="${lm[a][1]}" x2="${lm[b][0]}" y2="${lm[b][1]}" stroke="#1f6f5c" stroke-width="${f1(sw)}" opacity=".8"/>`).join('');
+  s += keys.filter(([q])=>lm[q]).map(([k])=>{ const [x,y]=lm[k], on=k==sel;
     return `<circle cx="${x}" cy="${y}" r="${f1(on?r*1.6:r)}" fill="${on?'#e8a33d':'#fff'}" stroke="#1f6f5c" stroke-width="${f1(sw)}"/>`; }).join('');
-  if (sel && lm[sel]){ const [x,y]=lm[sel], name=LM.find(q=>q[0]==sel)[1], left=x>box.w/2+(box.x0||0);
+  if (sel && lm[sel]){ const [x,y]=lm[sel], name=(keys.find(q=>q[0]==sel)||['',''])[1], left=x>box.w/2+(box.x0||0);
     s += `<text x="${f1(x+(left?-1:1)*r*2.2)}" y="${f1(y+fs*.35)}" text-anchor="${left?'end':'start'}" font-size="${f1(fs)}" font-weight="600" fill="#1d1d1f" stroke="#fff" stroke-width="${f1(fs*.25)}" paint-order="stroke">${name}</text>`; }
   return `<g class="lm">${s}</g>`;
 }
