@@ -114,6 +114,7 @@
     <div class="row">
       <button type="button" class="btn" id="rand">Random outfit</button>
       <button type="button" class="btn" id="clear">Saaf karo</button>
+      <button type="button" class="btn" id="tuckBtn" hidden></button>
     </div>
     <div class="order" id="order" hidden></div>
   </section>
@@ -178,6 +179,7 @@
           <label class="f">Qeemat (Rs) <input type="text" id="pPrice" inputmode="numeric" placeholder="2499"></label>
           <label class="f">Qisam <select id="pCat"><option value="top">Top (shirt, kurta, hoodie)</option><option value="bottom">Bottom (pant, shalwar, skirt)</option><option value="full">Dress (poora)</option></select></label>
           <label class="f">Kis ke liye <select id="pG"><option value="f">Female</option><option value="m">Male</option><option value="fm">Dono</option></select></label>
+          <label class="f" id="pLenL">Lambai (shirt andar/bahar ke liye) <select id="pLen"><option value="">Auto</option><option value="crop">Crop (kamar se upar)</option><option value="normal">Normal (andar ho sakti hai)</option><option value="long">Lambi (kurta)</option></select></label>
           <div class="f" style="grid-column:1/-1;font-size:13px;color:var(--muted)">Sizes (koi na chuno = free size)
             <div class="sizes" id="pSizes"></div></div>
         </div>
@@ -622,9 +624,14 @@ function compose(g, sel, ghost){
     L.sleeves += out.front||'';
   }
   const op = ghost ? ' opacity=".4"' : '';
+  const lay = ghost ? {} : layering(sel, g), tk = lay.tuck ? tuckSvg(lay.b, g, state.view) : null;
+  const T = x => !x ? x : tk ? `<g clip-path="url(#tkc)">${x}</g>` : lay.peek ? `<g opacity=".22">${x}</g>` : x;
+  const head = DEFS + armDefs(B) + (tk?`<defs>${tk.defs}</defs>`:'') + (ghost?'':`<ellipse cx="0" cy="870" rx="78" ry="10" fill="#000" opacity=".07"/>`) + `<g${op}>${body.core}</g>`;
+  // tucked: the top (cut at the pant's waist) goes under the pant
+  if (tk){ const early=!lay.b.src;
+    return head + T(L.torso) + (early?tk.shadow:'') + L.bottom + `<g${op}>${body.arms}</g>` + T(L.sleeves) + T(L.pTop) + (early?'':tk.shadow) + L.pBottom; }
   // arms hang in front of the clothes; sleeves sit on the arms, their top corner pinned to the shoulder
-  return DEFS + armDefs(B) + (ghost?'':`<ellipse cx="0" cy="870" rx="78" ry="10" fill="#000" opacity=".07"/>`)
-    + `<g${op}>${body.core}</g>` + L.bottom + L.pBottom + L.torso + `<g${op}>${body.arms}</g>` + L.sleeves + L.pTop;
+  return head + L.bottom + L.pBottom + T(L.torso) + `<g${op}>${body.arms}</g>` + T(L.sleeves) + T(L.pTop);
 }
 
 // ---------- photo products ----------
@@ -654,15 +661,24 @@ function composePhoto(g, sel){
     const H=FW*1.4;
     return `<rect width="${FW}" height="${H}" fill="#efede8"/><text x="${FW/2}" y="${H/2}" text-anchor="middle" font-size="36" fill="#6b6b70">${back?'Peeche':'Saamne'} ki mannequin photo abhi nahi lagi</text>`;
   }
-  const H=FW*base.ar, order={bottom:0, full:1, top:2};
+  const lay=layering(sel,g), tk = lay.tuck && base.lm ? tuckSvg(lay.b, g, v) : null;
+  const H=FW*base.ar, order = tk ? {top:0, bottom:1, full:2} : {bottom:0, full:1, top:2};
   const items=sel.filter(Boolean).map(findItem).filter(it=>it && (it.frame || canWarp(it))).sort((a,b)=>order[a.cat]-order[b.cat]);
-  let out=`<image href="${base.src}" x="0" y="0" width="${FW}" height="${f1(H)}" preserveAspectRatio="none"/>`, missing=0, noLm=false;
+  let out=`<image href="${base.src}" x="0" y="0" width="${FW}" height="${f1(H)}" preserveAspectRatio="none"/>` + (tk?`<defs>${tk.defs}</defs>`:''), missing=0, noLm=false;
   for (const it of items){
-    if (!it.frame){ if (!base.lm) noLm=true; else out += warped(it, g, v); continue; }   // V2.3: clean dress fits itself
-    const src = back ? it.srcBack : it.src;
-    if (!src){ missing++; continue; }
-    const f=frameFit(it,back), w=FW*f.s, h=H*f.s;
-    out += `<image href="${src}" x="${f1(f.dx+(FW-w)/2)}" y="${f1(f.dy+(H-h)/2)}" width="${f1(w)}" height="${f1(h)}" preserveAspectRatio="none"/>`;
+    let piece='';
+    if (!it.frame){ if (!base.lm) noLm=true; else piece = warped(it, g, v); }   // V2.3: clean dress fits itself
+    else {
+      const src = back ? it.srcBack : it.src;
+      if (!src){ missing++; continue; }
+      const f=frameFit(it,back), w=FW*f.s, h=H*f.s;
+      piece = `<image href="${src}" x="${f1(f.dx+(FW-w)/2)}" y="${f1(f.dy+(H-h)/2)}" width="${f1(w)}" height="${f1(h)}" preserveAspectRatio="none"/>`;
+    }
+    if (it.cat=='top' && piece){
+      if (tk) piece = `<g clip-path="url(#tkc)">${piece}</g>` + tk.shadow;
+      else if (lay.peek) piece = `<g opacity=".22">${piece}</g>`;
+    }
+    out += piece;
   }
   if (noLm) out += `<text x="${FW/2}" y="${f1(H-64)}" text-anchor="middle" font-size="28" fill="#6b6b70">Is mannequin ke nishan abhi nahi lage (Dukaan mein lagao)</text>`;
   if (missing) out += `<text x="${FW/2}" y="${f1(H-24)}" text-anchor="middle" font-size="28" fill="#6b6b70">Kuch kapron ki peeche ki photo nahi hai</text>`;
@@ -828,6 +844,7 @@ function thumbFrom(r){
   return toWebp(c,.8);
 }
 // garment starting at the shoulders = top, starting near the waist = bottom (dresses: owner picks "Dress")
+const boxYOf = r => r.box ? [r.box.y0*FW/r.w, (r.box.y1+1)*FW/r.w] : null;   // garment top / bottom edge, stage units
 const guessCat = r => !r.box ? 'top' : (r.box.y0/r.h > .28 ? 'bottom' : 'top');
 function defaultFit(cat, g){
   const B=BODY[g];
@@ -924,7 +941,7 @@ async function processPhoto(file, removeBg){
 // ---------- UI ----------
 // the owner tools show only on mannequin.html?owner (customers never see them)
 const OWNER = new URLSearchParams(location.search).has('owner');
-const state = { view:'front', g:'f', top:'tshirt', bottom:'jeans', full:null, tab:'top', active:'tshirt', colors:{}, sizes:{}, draft:null };
+const state = { view:'front', g:'f', top:'tshirt', bottom:'jeans', full:null, tab:'top', active:'tshirt', colors:{}, sizes:{}, draft:null, tuck:'out', tuckUser:false, peek:false };
 const $ = id => document.getElementById(id);
 const status = msg => { $('pStatus').textContent = msg; };
 const allowed = id => { const it=findItem(id); return it && it.g.includes(state.g) ? id : null; };
@@ -953,6 +970,10 @@ function renderStage(){
   }
   $('stage').classList.toggle('editing', !!state.draft && !lm && !canWarp(state.draft));
   $('stage').classList.toggle('marking', !!lm);
+  const lay=lm ? {} : layering(worn(), state.g), tb=$('tuckBtn');
+  tb.hidden = !(lay.len=='normal' || lay.len=='long');
+  tb.textContent = lay.len=='long' ? (lay.peek ? (lay.t.name||'Top')+' wapas dikhao' : 'Sirf pant dekho') : lay.tuck ? 'Shirt bahar karo' : 'Shirt andar karo';
+  tb.setAttribute('aria-pressed', !!(lay.tuck || lay.peek));
   const names = worn().filter(Boolean).map(id=>findItem(id)).filter(Boolean).map(it=>it.name||'Nayi product');
   $('worn').textContent = lm ? 'Nishan lag rahe hain. Ab: '+LM.find(q=>q[0]==lm.sel)[1] : state.draft ? 'Fitting ho rahi hai: '+(state.draft.name||'Nayi product')
     : names.length ? 'Pehna hua: '+names.join(' + ') : 'Kuch nahi pehna. Koi kapra chuno.';
@@ -997,6 +1018,8 @@ function renderShop(){
   $('fitBox').hidden = !d;
   if (d){
     $('pName').value=d.name; $('pPrice').value=d.price; $('pCat').value=d.cat; $('pG').value=d.g;
+    $('pLenL').hidden = d.cat!='top';
+    if (d.cat=='top'){ $('pLen').value=d.len||''; $('pLen').options[0].textContent='Auto ('+LEN_NAME[autoLen(d,state.g)]+')'; }
     const ds=sizesOf(d), opts=[...new Set([...SIZES, ...(d.cat=='bottom'?WAIST:[]), ...ds])]; $('pSizes').innerHTML = opts.map(z=>`<label class="check"><input type="checkbox" value="${z}" ${ds.includes(z)?'checked':''}> ${z}</label>`).join('');
     $('pBackDel').hidden = !d.srcBack;
     $('pBackInfo').textContent = d.srcBack ? 'Back photo lagi hui hai ✓ (Peeche view mein dikhegi)'
@@ -1065,6 +1088,9 @@ function wear(id){
     state[it.cat]=id;
     if (it.cat=='full'){ state.top=null; state.bottom=null; } else state.full=null;
   }
+  // checking a pant: a normal shirt goes in by itself so the pant shows; picking a shirt brings it out again
+  if (!state.tuckUser){ if (it.cat=='bottom' && state.bottom==id) state.tuck='in'; else if (it.cat=='top' && state.top==id) state.tuck='out'; }
+  if (it.cat!='bottom') state.peek=false;
   renderAll();
 }
 function setGender(g){
@@ -1097,6 +1123,12 @@ $('sw').addEventListener('click', e=>{
   state.colors[state.active]=b.dataset.c;
   if (!worn().includes(state.active)) wear(state.active); else renderAll();
 });
+$('tuckBtn').addEventListener('click', ()=>{
+  const lay=layering(worn(), state.g);
+  if (lay.len=='long') state.peek=!state.peek;
+  else { state.tuck = lay.tuck ? 'out' : 'in'; state.tuckUser=true; }
+  renderStage();
+});
 $('clear').addEventListener('click', ()=>{ state.top=state.bottom=state.full=null; renderAll(); });
 $('rand').addEventListener('click', ()=>{
   const pick = a => a[Math.floor(Math.random()*a.length)];
@@ -1123,7 +1155,7 @@ $('pFile').addEventListener('change', async e=>{
       const r=extractGarment(bc, shot, DEF_THR, DEF_GAP);
       if (!r.box){ status('Is photo mein mannequin pe koi kapra nahi mila. Kya ye usi jagah se khinchi hai?'); return; }
       state.draft = {id:'p_'+Date.now().toString(36), name:file.name.replace(/\.[^.]+$/,'').slice(0,40), price:'', cat:guessCat(r), g:state.g,
-        frame:true, src:toWebp(r.canvas), thumb:thumbFrom(r), fit:{dx:0,dy:0,s:1}, thr:DEF_THR, gap:DEF_GAP, _shot:shot, isNew:true};
+        frame:true, src:toWebp(r.canvas), thumb:thumbFrom(r), boxY:boxYOf(r), fit:{dx:0,dy:0,s:1}, thr:DEF_THR, gap:DEF_GAP, _shot:shot, isNew:true};
       status('Kapra kat ke mannequin pe lag gaya. Naam aur qeemat likho, zaroorat ho to sensitivity theek karo, phir Save.');
       renderAll(); return;
     }
@@ -1144,7 +1176,7 @@ $('pFileBack').addEventListener('change', async e=>{
       if (!b){ status('Pehle upar "'+(g=='f'?'Female':'Male')+' · Peeche" mein mannequin ki peeche wali khaali photo lagao.'); return; }
       const shot=await fileToCanvas(file,0,b.w,b.h), r=extractGarment(await baseCanvas(g,'back'), shot, DEF_THR, DEF_GAP);
       if (!r.box){ status('Is photo mein koi kapra nahi mila.'); return; }
-      Object.assign(state.draft, {srcBack:toWebp(r.canvas), fitB:{dx:0,dy:0,s:1}, thrB:DEF_THR, gapB:DEF_GAP, _shotB:shot});
+      Object.assign(state.draft, {srcBack:toWebp(r.canvas), boxYB:boxYOf(r), fitB:{dx:0,dy:0,s:1}, thrB:DEF_THR, gapB:DEF_GAP, _shotB:shot});
       setView('back'); status('Peeche ki photo lag gayi. Dekh lo, phir Save.'); renderAll(); return;
     }
     const {src, ar} = await processPhoto(file, $('pBg').checked);
@@ -1152,7 +1184,7 @@ $('pFileBack').addEventListener('change', async e=>{
     setView('back'); status('Back photo lag gayi. Peeche view mein dekh lo, phir Save.'); renderAll();
   } catch(err){ status('Ye photo khul nahi saki. JPG ya PNG try karo.'); }
 });
-$('pBackDel').addEventListener('click', ()=>{ if (!state.draft) return; for (const k of ['srcBack','arB','fitB','thrB','gapB','shdB','_shotB']) delete state.draft[k]; renderAll(); });
+$('pBackDel').addEventListener('click', ()=>{ if (!state.draft) return; for (const k of ['boxYB','srcBack','arB','fitB','thrB','gapB','shdB','_shotB']) delete state.draft[k]; renderAll(); });
 function draftField(){
   const d=state.draft; if (!d) return;
   d.name=$('pName').value.trim(); d.price=$('pPrice').value.replace(/[^\d,]/g,'');
@@ -1165,6 +1197,7 @@ function draftField(){
   renderAll();
 }
 ['pName','pPrice'].forEach(id=>$(id).addEventListener('change', draftField));
+$('pLen').addEventListener('change', ()=>{ if (!state.draft) return; state.draft.len=$('pLen').value||undefined; renderAll(); });
 $('pSizes').addEventListener('change', ()=>{ if (state.draft) state.draft.sizes=[...$('pSizes').querySelectorAll('input:checked')].map(x=>x.value); });
 ['sName','sWa'].forEach(id=>$(id).addEventListener('change', ()=>{ SHOP={name:$('sName').value.trim().slice(0,60), wa:$('sWa').value.trim().slice(0,20)}; savePhotos(); renderShop(); renderOrder(); }));
 ['pCat','pG'].forEach(id=>$(id).addEventListener('change', draftField));
@@ -1188,7 +1221,7 @@ function reExtract(back){
     const d=state.draft, shot=back?d._shotB:d._shot;
     if (!shot){ status('Ye control badalne ke liye photo dobara daalo (purane product mein asli photo save nahi hoti).'); return; }
     const r=extractGarment(await baseCanvas(d.g, back?'back':'front'), shot, (back?d.thrB:d.thr)||DEF_THR, (back?d.gapB:d.gap)||DEF_GAP, (back?d.shdB:d.shd)||0);
-    if (back) d.srcBack=toWebp(r.canvas); else { d.src=toWebp(r.canvas); d.thumb=thumbFrom(r); }
+    if (back){ d.srcBack=toWebp(r.canvas); d.boxYB=boxYOf(r); } else { d.src=toWebp(r.canvas); d.thumb=thumbFrom(r); d.boxY=boxYOf(r); }
     renderStage();
   }, 120);
 }
@@ -1776,6 +1809,56 @@ function warped(it, g, v){
       .finally(()=>{ if (WARP.busy[slot]===key) delete WARP.busy[slot]; renderStage(); });
   }
   return o ? o.svg : '';
+}
+// ---------- V2.5 layering: shirt andar / bahar, kurta ke neeche pant ----------
+// top length: crop (above the waist), normal (can be tucked), long (kurta: never tucked, covers the pant to its hem)
+const DRAW_LEN = {tshirt:'normal', polo:'normal', shirt:'normal', hoodie:'normal', tank:'normal', kurta:'long', kurti:'long'};
+const DRAW_TOP = {jeans:g=>g=='m'?372:346, chinos:g=>g=='m'?366:342, shorts:g=>g=='m'?366:342, joggers:g=>g=='m'?362:338, shalwar:g=>BODY[g].waist-4, skirt:()=>336};
+const LEN_NAME = {crop:'Crop (kamar se upar)', normal:'Normal (andar ho sakti hai)', long:'Lambi (kurta)'};
+const avgY = (P,k) => (P[k+'L'][1]+P[k+'R'][1])/2;
+function lenRatio(it, g){   // hem below the waist, in waist-to-shoulder lengths (svg mannequin: hip .5, crotch .9)
+  const r=(he,wa,sh)=>(he-wa)/Math.max(1,wa-sh);
+  if (canWarp(it)){ const D=it.dlm; return D.heL && D.waL && D.shL ? r(avgY(D,'he'),avgY(D,'wa'),avgY(D,'sh')) : null; }
+  if (it.frame){ const b=baseOf(it.g,'front'); return it.boxY && b && b.lm ? r(it.boxY[1],avgY(b.lm,'wa'),avgY(b.lm,'sh')) : null; }
+  if (it.src){ const f=fitOf(it,g), B=BODY[g]; return r(f.top+f.w*it.ar*f.sy, B.waist, shoulderTip(B)[1]); }
+  return null;
+}
+function autoLen(it, g){
+  if (!it.src) return DRAW_LEN[it.id]||'normal';
+  const r=lenRatio(it,g); return r==null ? 'normal' : r<.15 ? 'crop' : r>1.05 ? 'long' : 'normal';
+}
+const topLen = (it, g) => it && it.cat=='top' ? (it.len || autoLen(it,g)) : null;
+function layering(sel, g){
+  const its=sel.filter(Boolean).map(findItem).filter(Boolean), t=its.find(i=>i.cat=='top'), b=its.find(i=>i.cat=='bottom');
+  if (!t || !b) return {};
+  const len=topLen(t,g);
+  return {t, b, len, tuck: state.tuck=='in' && len=='normal', peek: !!state.peek && len=='long'};
+}
+// height of the pant's top edge (left and right side of the picture), in stage units
+function tuckYs(b, g, v, M){
+  if (!b.src){ const y=(DRAW_TOP[b.id] ? DRAW_TOP[b.id](g) : BODY[g].waist)+2; return [y,y]; }
+  if (b.frame){
+    const back=v=='back', by=back ? b.boxYB : b.boxY, base=baseOf(g,v);
+    if (by && base){ const f=frameFit(b,back), H=FW*base.ar, y=f.dy+(H-H*f.s)/2+(by[0]+FW*.012)*f.s; return [y,y]; }
+  }
+  if (b.src && !b.frame && !canWarp(b)){ const f=fitOf(b,g), y=f.top+f.w*.035; return [y,y]; }
+  const m=dist(M.waL,M.waR)*.04, l=M.waL[0]<=M.waR[0];
+  return l ? [M.waL[1]+m, M.waR[1]+m] : [M.waR[1]+m, M.waL[1]+m];
+}
+// the top is cut away inside the pant's area: below the pant's top edge, between the hips (+ a margin), straight down.
+// Outside that band (sleeves, hands) nothing is cut, so long sleeves stay whole.
+function tuckSvg(b, g, v){
+  const M=mannequinData(g,v).lm; if (!M) return null;
+  const ys=tuckYs(b,g,v,M), ls=M.waL[0]<=M.waR[0]?'L':'R', rs=ls=='L'?'R':'L', m=dist(M.waL,M.waR)*.12;
+  const xl=Math.min(M['wa'+ls][0], M['hi'+ls][0])-m, xr=Math.max(M['wa'+rs][0], M['hi'+rs][0])+m;
+  const xwl=M['wa'+ls][0]-m, xwr=M['wa'+rs][0]+m, hy=Math.max(ys[0],ys[1], (M['hi'+ls][1]+M['hi'+rs][1])/2), big=99999;
+  const inner=[[xwl,ys[0]],[xwr,ys[1]],[xr,hy],[xr,big],[xl,big],[xl,hy]];
+  const sw=dist(M.waL,M.waR)*.06;
+  return {
+    defs:`<clipPath id="tkc" clipPathUnits="userSpaceOnUse"><path clip-rule="evenodd" d="M-${big},-${big} H${big} V${big} H-${big} Z M${inner.map(q=>f1(q[0])+','+f1(q[1])).join(' L')} Z"/></clipPath>`
+        + `<filter id="tkb" x="-20%" y="-200%" width="140%" height="500%"><feGaussianBlur stdDeviation="${f1(sw*.5)}"/></filter>`,
+    shadow:`<path d="M${f1(xwl+m*.6)},${f1(ys[0]-sw*.3)} L${f1(xwr-m*.6)},${f1(ys[1]-sw*.3)}" stroke="#000" stroke-opacity=".22" stroke-width="${f1(sw)}" stroke-linecap="round" fill="none" filter="url(#tkb)"/>`,
+  };
 }
 const MW = 250;   // body mask width (small: it's only a guide)
 // background = connected to the frame edge, close to the edge colour, and no hard edge on the way
