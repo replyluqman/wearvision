@@ -127,7 +127,7 @@
         <button type="button" class="btn" id="pExport">products.json download</button>
         <label class="btn">products.json load <input type="file" accept=".json,application/json" id="pImport"></label>
       </div>
-      <p class="hint">Website pe lagane ke liye: download ki hui <code>products.json</code> ko <code>mannequin.html</code> ke saath usi folder mein rakh do. Har visitor ko yahi products dikhenge. Products abhi sirf is browser mein save hain.</p>
+      <p class="hint">Products abhi sirf is browser mein save hain. Website pe lagane ke liye: <b>products.json download</b> karo, phir GitHub pe repo kholo → <b>Add file → Upload files</b> → <code>products.json</code> daalo → <b>Commit changes</b>. 1–2 minute baad har visitor ko yahi products dikhenge (purani file khud badal jayegi).</p>
     </div>
   </section>
 </main>
@@ -648,22 +648,67 @@ function regions(m, w, h, val){
   }
   return {lab, sizes};
 }
+// handheld phone: the second photo is usually a few pixels off. Find the shift (coarse, then fine)
+// that best matches the base, using a clamped difference so the garment itself doesn't pull it.
+function findShift(bd, sd, w, h){
+  // compare edges (gradients), not brightness: the phone may expose the two photos differently
+  const G=(d)=>{ const g=new Float32Array(w*h); for (let p=0,i=0;p<w*h;p++,i+=4) g[p]=d[i]*.3+d[i+1]*.59+d[i+2]*.11; return g; };
+  const blur=(g,r)=>{ const t=new Float32Array(w*h), o=new Float32Array(w*h);   // separable box blur
+    for (let y=0;y<h;y++){ let s=0,c=0; for (let x=-r;x<w;x++){ if (x+r<w){ s+=g[y*w+x+r]; c++; } if (x-r-1>=0){ s-=g[y*w+x-r-1]; c--; } if (x>=0) t[y*w+x]=s/c; } }
+    for (let x=0;x<w;x++){ let s=0,c=0; for (let y=-r;y<h;y++){ if (y+r<h){ s+=t[(y+r)*w+x]; c++; } if (y-r-1>=0){ s-=t[(y-r-1)*w+x]; c--; } if (y>=0) o[y*w+x]=s/c; } }
+    return o; };
+  const cost=(ga,gb,q,dx,dy,step)=>{ let s=0,c=0; const m=Math.max(Math.abs(dx),Math.abs(dy))+q+1;
+    for (let y=m;y<h-m;y+=step) for (let x=m;x<w-m;x+=step){
+      const p=y*w+x, r=p+dy*w+dx;
+      const ex=(ga[p+q]-ga[p-q])-(gb[r+q]-gb[r-q]), ey=(ga[p+q*w]-ga[p-q*w])-(gb[r+q*w]-gb[r-q*w]);
+      s+=Math.min(Math.abs(ex)+Math.abs(ey),40); c++; }
+    return s/c; };
+  const ga=G(bd), gb=G(sd), R=Math.round(Math.max(w,h)*.02);   // up to ~2% of the frame
+  // coarse: blurred images (wide basin), every 2nd shift; fine: sharp images, +-2 around it
+  const ba=blur(ga,4), bb=blur(gb,4);
+  let best=[0,0], bc=cost(ba,bb,4,0,0,4);
+  for (let dy=-R;dy<=R;dy+=2) for (let dx=-R;dx<=R;dx+=2){ const c=cost(ba,bb,4,dx,dy,4); if (c<bc){ bc=c; best=[dx,dy]; } }
+  const [cx,cy]=best; bc=cost(ga,gb,2,cx,cy,2);
+  for (let dy=cy-2;dy<=cy+2;dy++) for (let dx=cx-2;dx<=cx+2;dx++){ const c=cost(ga,gb,2,dx,dy,2); if (c<bc){ bc=c; best=[dx,dy]; } }
+  return best;
+}
+const shiftCache = new WeakMap();
 // garment = pixels that differ from the empty-mannequin photo (same camera position)
-function extractGarment(baseC, shotC, thr, gap=4){
+function extractGarment(baseC, shotC, thr, gap=4, shd=0){
   const w=baseC.width, h=baseC.height, n=w*h;
-  const bd=baseC.getContext('2d').getImageData(0,0,w,h).data, sImg=shotC.getContext('2d').getImageData(0,0,w,h), sd=sImg.data;
+  const bd=baseC.getContext('2d').getImageData(0,0,w,h).data;
+  let sImg=shotC.getContext('2d').getImageData(0,0,w,h);
+  // the shift doesn't change while the owner moves sliders: remember it per photo
+  let sh=shiftCache.get(shotC); if (!sh || sh.base!==baseC) shiftCache.set(shotC, sh={base:baseC, v:findShift(bd, sImg.data, w, h)});
+  const [sx,sy]=sh.v;
+  if (sx||sy){   // move the shot back into place; the uncovered strip is taken from the base so it isn't "garment"
+    const t=document.createElement('canvas'); t.width=w; t.height=h; const g=t.getContext('2d');
+    g.drawImage(baseC,0,0); g.drawImage(shotC,-sx,-sy); sImg=g.getImageData(0,0,w,h);
+  }
+  const sd=sImg.data;
+  // strip at the frame edge that the moved shot doesn't cover (filled from the base): never garment
+  const strip=(x,y)=> (sx>0 && x>=w-sx-2) || (sx<0 && x<-sx+2) || (sy>0 && y>=h-sy-2) || (sy<0 && y<-sy+2);
   const A=blurRGB(bd,w,h,2), S=blurRGB(sd,w,h,2);
   // exposure difference between the two shots, measured on the frame border (background)
   const sumA=[0,0,0], sumS=[0,0,0], bw=Math.round(w*.06), bh=Math.round(h*.06);
   for (let y=0;y<h;y++) for (let x=0;x<w;x++){
-    if (!(y<bh || x<bw || x>=w-bw)) continue;
+    if (!(y<bh || x<bw || x>=w-bw) || strip(x,y)) continue;
     const o=(y*w+x)*3; for (let c=0;c<3;c++){ sumA[c]+=A[o+c]; sumS[c]+=S[o+c]; }
   }
   const gain=sumA.map((a,c)=>Math.min(1.4,Math.max(.7, a/(sumS[c]||1))));
   let m=new Uint8Array(n);
+  // shadow: darker than the base but the same colour (garment shadow on the wall / mannequin)
+  const k=shd/100, lo=1-.65*k, ctol=.012+.04*k;
   for (let p=0;p<n;p++){ const o=p*3;
-    const d0=S[o]*gain[0]-A[o], d1=S[o+1]*gain[1]-A[o+1], d2=S[o+2]*gain[2]-A[o+2];
-    m[p] = d0*d0+d1*d1+d2*d2 > thr*thr ? 1 : 0; }
+    const s0=S[o]*gain[0], s1=S[o+1]*gain[1], s2=S[o+2]*gain[2];
+    const d0=s0-A[o], d1=s1-A[o+1], d2=s2-A[o+2];
+    let on = d0*d0+d1*d1+d2*d2 > thr*thr;
+    if (on && k){
+      const La=A[o]+A[o+1]+A[o+2]+1, Ls=s0+s1+s2+1, r=Ls/La;
+      if (r>=lo && r<.98 && Math.abs(s0/Ls-A[o]/La)<ctol && Math.abs(s1/Ls-A[o+1]/La)<ctol) on=false;
+    }
+    m[p]=on?1:0; }
+  if (sx||sy) for (let y=0;y<h;y++) for (let x=0;x<w;x++) if (strip(x,y)) m[y*w+x]=0;
   m = erode(dilate(m,w,h,gap),w,h,gap);     // close gaps (bigger = bridges parts that look like the mannequin)
   m = dilate(erode(m,w,h,2),w,h,2);         // drop specks
   // keep the big pieces only
@@ -860,13 +905,13 @@ function renderShop(){
     : '<p class="hint">Abhi koi product nahi. Upar se photo daalo.</p>';
 }
 const SLIDERS = [['cx','Daayen/Baayen',-90,90,1],['top','Upar/Neeche',40,760,1],['w','Size',40,380,1],['sy','Lambai',.5,1.8,.01],['rot','Ghumao',-20,20,.5]];
-const FRAME_SLIDERS = [['thr','Kapra pehchanna (sensitivity)',8,120,1],['gap','Khaali jagah bharo',2,40,1],['dx','Daayen/Baayen',-120,120,1],['dy','Upar/Neeche',-120,120,1],['s','Size',.85,1.15,.005]];
+const FRAME_SLIDERS = [['thr','Kapra pehchanna (sensitivity)',8,120,1],['gap','Khaali jagah bharo',2,40,1],['shd','Saaya hatao',0,100,1],['dx','Daayen/Baayen',-120,120,1],['dy','Upar/Neeche',-120,120,1],['s','Size',.85,1.15,.005]];
 function renderSliders(){
   const d=state.draft;
   if (d.frame){
-    const back=state.view=='back', f=frameFit(d,back), val=k=>k=='thr'?(back?d.thrB:d.thr)||DEF_THR:k=='gap'?(back?d.gapB:d.gap)||DEF_GAP:f[k];
+    const back=state.view=='back', f=frameFit(d,back), val=k=>k=='thr'?(back?d.thrB:d.thr)||DEF_THR:k=='gap'?(back?d.gapB:d.gap)||DEF_GAP:k=='shd'?(back?d.shdB:d.shd)||0:f[k];
     $('sliders').innerHTML = FRAME_SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${val(k)}"></label>`).join('');
-    $('fitHint').textContent = 'Kapre ke saath mannequin ka hissa aa raha ho to sensitivity barhao; kapra adhoora kat raha ho to sensitivity kam karo ya "Khaali jagah bharo" barhao (safed kapra safed mannequin pe). Camera thora hil gaya ho to Daayen/Upar se theek karo.';
+    $('fitHint').textContent = 'Kapre ke saath mannequin ka hissa aa raha ho to sensitivity barhao; kapra adhoora kat raha ho to sensitivity kam karo ya "Khaali jagah bharo" barhao (safed kapra safed mannequin pe). Kapre ke saath deewar/mannequin pe saaya bhi kat raha ho to "Saaya hatao" barhao. Camera ka thora hilna app khud theek kar leta hai; phir bhi farq ho to Daayen/Upar se theek karo.';
     return;
   }
   const f=fitOf(d,state.g);
@@ -967,7 +1012,7 @@ $('pFileBack').addEventListener('change', async e=>{
     setView('back'); status('Back photo lag gayi. Peeche view mein dekh lo, phir Save.'); renderAll();
   } catch(err){ status('Ye photo khul nahi saki. JPG ya PNG try karo.'); }
 });
-$('pBackDel').addEventListener('click', ()=>{ if (!state.draft) return; for (const k of ['srcBack','arB','fitB','thrB','_shotB']) delete state.draft[k]; renderAll(); });
+$('pBackDel').addEventListener('click', ()=>{ if (!state.draft) return; for (const k of ['srcBack','arB','fitB','thrB','gapB','shdB','_shotB']) delete state.draft[k]; renderAll(); });
 function draftField(){
   const d=state.draft; if (!d) return;
   d.name=$('pName').value.trim(); d.price=$('pPrice').value.replace(/[^\d,]/g,'');
@@ -984,7 +1029,7 @@ $('sliders').addEventListener('input', e=>{
   const d=state.draft, v=+e.target.value;
   if (d.frame){
     const back=state.view=='back';
-    if (k=='thr' || k=='gap'){ d[k+(back?'B':'')]=v; return reExtract(back); }
+    if (k=='thr' || k=='gap' || k=='shd'){ d[k+(back?'B':'')]=v; return reExtract(back); }
     d[back?'fitB':'fit'] = {...frameFit(d,back), [k]:v};
     return renderStage();
   }
@@ -998,7 +1043,7 @@ function reExtract(back){
   reTimer=setTimeout(async ()=>{
     const d=state.draft, shot=back?d._shotB:d._shot;
     if (!shot){ status('Ye control badalne ke liye photo dobara daalo (purane product mein asli photo save nahi hoti).'); return; }
-    const r=extractGarment(await baseCanvas(d.g, back?'back':'front'), shot, (back?d.thrB:d.thr)||DEF_THR, (back?d.gapB:d.gap)||DEF_GAP);
+    const r=extractGarment(await baseCanvas(d.g, back?'back':'front'), shot, (back?d.thrB:d.thr)||DEF_THR, (back?d.gapB:d.gap)||DEF_GAP, (back?d.shdB:d.shd)||0);
     if (back) d.srcBack=toWebp(r.canvas); else { d.src=toWebp(r.canvas); d.thumb=thumbFrom(r); }
     renderStage();
   }, 120);
