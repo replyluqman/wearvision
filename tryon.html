@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WearVision L1 – 2D Try-On Demo</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e3e1dc; --accent:#1f6f5c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 20px 4px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:16px; padding:16px 20px 24px; }
+  @media (max-width:820px){ main { grid-template-columns:1fr; } }
+  .stage { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; min-height:300px; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  canvas#out { max-width:100%; max-height:75vh; border-radius:8px; background:#ddd; }
+  canvas#out.mirror { transform:scaleX(-1); }
+  .empty { color:var(--muted); text-align:center; padding:40px 10px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:14px; }
+  .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 6px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  button, label.btn { font:inherit; border:1px solid var(--line); background:#fff; padding:8px 12px; border-radius:8px; cursor:pointer; }
+  button.primary, label.btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  button:focus-visible, label.btn:focus-within, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  input[type=file] { position:absolute; width:1px; height:1px; opacity:0; }
+  .swatches { display:flex; gap:6px; flex-wrap:wrap; }
+  .sw { width:28px; height:28px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px var(--line); cursor:pointer; padding:0; }
+  .sw[aria-pressed=true] { box-shadow:0 0 0 2px var(--accent); }
+  .slider { display:grid; grid-template-columns:70px 1fr 40px; align-items:center; gap:8px; font-size:13px; }
+  .slider output { color:var(--muted); text-align:right; }
+  .check { font-size:13px; display:flex; gap:6px; align-items:center; }
+  #status { font-size:13px; padding:8px 10px; border-radius:8px; background:#eef4f2; color:#164d40; }
+  #status.err { background:#fbeaea; color:#8a1f1f; }
+  .note { font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>WearVision L1: 2D Try-On (free, browser-only)</h1>
+  <p>Photo aap ke device se bahar nahi jaati. Sab kaam browser mein hota hai.</p>
+</header>
+<main>
+  <section class="stage" aria-label="Preview">
+    <canvas id="out" hidden></canvas>
+    <video id="vid" playsinline muted hidden></video>
+    <div id="empty" class="empty">Apni photo upload karein (seedha khare hon, samne se, kandhe aur kamar nazar aayein)<br>ya Live Camera chalayein.</div>
+  </section>
+
+  <aside class="panel">
+    <div id="status" role="status" aria-live="polite">AI model load ho raha hai…</div>
+
+    <div>
+      <h2>1. Aap ki photo</h2>
+      <div class="row">
+        <label class="btn primary">Photo upload<input id="photoIn" type="file" accept="image/*"></label>
+        <button id="camBtn" type="button">Live camera</button>
+        <button id="saveBtn" type="button" disabled>Save</button>
+      </div>
+    </div>
+
+    <div>
+      <h2>2. Kapra</h2>
+      <div class="swatches" id="swatches" role="group" aria-label="Sample shirt colour"></div>
+      <div class="row" style="margin-top:8px">
+        <label class="btn">Apni PNG upload<input id="garIn" type="file" accept="image/png,image/webp,image/jpeg"></label>
+      </div>
+      <label class="check" style="margin-top:6px"><input id="rmBg" type="checkbox" checked> Background hatao (sada/plain background wali photo ke liye)</label>
+    </div>
+
+    <div>
+      <h2>3. Fitting</h2>
+      <div class="slider"><label for="sW">Chaurai</label><input id="sW" type="range" min="0.7" max="1.6" step="0.01" value="1.0"><output for="sW"></output></div>
+      <div class="slider"><label for="sL">Lambai</label><input id="sL" type="range" min="0.7" max="1.6" step="0.01" value="1.0"><output for="sL"></output></div>
+      <div class="slider"><label for="sY">Upar/Neeche</label><input id="sY" type="range" min="-0.5" max="0.5" step="0.01" value="0"><output for="sY"></output></div>
+      <div class="slider"><label for="sO">Opacity</label><input id="sO" type="range" min="0.5" max="1" step="0.01" value="0.97"><output for="sO"></output></div>
+      <label class="check"><input id="shade" type="checkbox" checked> Photo ki roshni/salwatein kapre par</label>
+      <label class="check"><input id="showPts" type="checkbox"> Body points dikhao</label>
+    </div>
+
+    <p class="note">AI-generated visual preview hai. Asal rang, fitting aur kapra mukhtalif ho sakta hai.</p>
+  </aside>
+</main>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const $ = id => document.getElementById(id);
+const out = $("out"), ctx = out.getContext("2d"), vid = $("vid");
+const S = { width:1.0, length:1.0, offY:0, opacity:0.97, shade:true };
+let poseLite = null, poseFull = null;
+let mode = "none", photo = null, lastLm = null, mask = null, stream = null, rafId = 0, lastVidT = -1;
+let garment = null, frameNo = 0, personFrame = -1;
+
+function status(msg, err=false){ const s=$("status"); s.textContent=msg; s.classList.toggle("err", err); }
+
+/* ---------- Small vector helpers ---------- */
+const V = {
+  add:(a,b)=>({x:a.x+b.x, y:a.y+b.y}), sub:(a,b)=>({x:a.x-b.x, y:a.y-b.y}),
+  mul:(a,k)=>({x:a.x*k, y:a.y*k}), mid:(a,b)=>({x:(a.x+b.x)/2, y:(a.y+b.y)/2}),
+  len:a=>Math.hypot(a.x,a.y), norm:a=>{ const l=Math.hypot(a.x,a.y)||1; return {x:a.x/l, y:a.y/l}; },
+  lerp:(a,b,t)=>({x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t}), dot:(a,b)=>a.x*b.x+a.y*b.y,
+  perp:a=>({x:-a.y, y:a.x}),
+};
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+
+/* ---------- Garment model ----------
+   Anchors are fractions of the garment image (front view, flat):
+   neck   = where the collar meets the shoulder line,  seam = outer shoulder corner (sleeve seam top),
+   pit    = armpit,  hem = bottom corners,  slv.out / slv.in = outer and inner corner of the sleeve opening.
+   L/R are screen-left / screen-right. */
+const KEYS = ["neck","seam","pit","hem"];
+
+function toPx(A, gw, gh){
+  const f = p => ({ x:p[0]*gw, y:p[1]*gh });
+  const K = {};
+  KEYS.forEach(k => { K[k+"L"] = f(A[k+"L"]); K[k+"R"] = f(A[k+"R"]); });
+  K.slvL = A.slvL && { out:f(A.slvL.out), in:f(A.slvL.in) };
+  K.slvR = A.slvR && { out:f(A.slvR.out), in:f(A.slvR.in) };
+  return K;
+}
+function cutPiece(full, pts){            // pts: polygon in image px
+  const c = document.createElement("canvas"); c.width = full.width; c.height = full.height;
+  const g = c.getContext("2d"); g.beginPath();
+  pts.forEach(([x,y],i) => i ? g.lineTo(x,y) : g.moveTo(x,y));
+  g.closePath(); g.clip(); g.drawImage(full,0,0);
+  return c;
+}
+// Split a flat garment into torso + two sleeves along the seam -> armpit line.
+function buildGarment(full, A){
+  const gw = full.width, gh = full.height, K = toPx(A, gw, gh), pad = gw*0.012;
+  const cutL = dx => [[K.seamL.x+dx, 0], [K.seamL.x+dx, K.seamL.y], [K.pitL.x+dx, K.pitL.y], [Math.min(K.pitL.x, K.hemL.x)-pad*2+dx, gh]];
+  const cutR = dx => [[K.seamR.x+dx, 0], [K.seamR.x+dx, K.seamR.y], [K.pitR.x+dx, K.pitR.y], [Math.max(K.pitR.x, K.hemR.x)+pad*2+dx, gh]];
+  // Garment edge keys for the torso mesh: neck, seam, pit, waist (between pit and hem), hem.
+  // (a mid-shoulder key between neck and seam lets the shoulder line follow the body's curve)
+  const GL = [K.neckL, V.lerp(K.neckL, K.seamL, 0.5), K.seamL, K.pitL, V.lerp(K.pitL, K.hemL, 0.55), K.hemL];
+  const GR = [K.neckR, V.lerp(K.neckR, K.seamR, 0.5), K.seamR, K.pitR, V.lerp(K.pitR, K.hemR, 0.55), K.hemR];
+  return {
+    full, anchor:A, K, GL, GR,
+    torso:   cutPiece(full, [...cutL(0), ...cutR(0).reverse()]),
+    // sleeves reach a little under the torso so no gap shows at the seam
+    sleeveL: K.slvL ? cutPiece(full, [[0,0], ...cutL(pad), [0,gh]]) : null,
+    sleeveR: K.slvR ? cutPiece(full, [[gw,0], ...cutR(-pad), [gw,gh]]) : null,
+  };
+}
+
+/* Sample t-shirt, drawn in code (no asset rights issue). Canvas 600x700. */
+const px = (x,y) => [x/600, y/700];
+const SHIRT_ANCHOR = {
+  neckL:px(240,55), neckR:px(360,55), seamL:px(148,86), seamR:px(452,86),
+  pitL:px(152,220), pitR:px(448,220), hemL:px(144,682), hemR:px(456,682),
+  slvL:{ out:px(34,214), in:px(106,272) }, slvR:{ out:px(566,214), in:px(494,272) },
+};
+function makeShirt(color){
+  const c = document.createElement("canvas"); c.width = 600; c.height = 700;
+  const g = c.getContext("2d");
+  const body = new Path2D("M240 55 Q300 100 360 55 L452 86 L566 214 L494 272 L448 220 L456 682 Q300 694 144 682 L152 220 L106 272 L34 214 L148 86 Z");
+  g.fillStyle = color; g.fill(body);
+  g.save(); g.clip(body);
+  const side = g.createLinearGradient(140,0,460,0);       // side shading for volume
+  side.addColorStop(0,"rgba(0,0,0,.30)"); side.addColorStop(.16,"rgba(0,0,0,.06)");
+  side.addColorStop(.5,"rgba(255,255,255,.08)"); side.addColorStop(.84,"rgba(0,0,0,.06)"); side.addColorStop(1,"rgba(0,0,0,.30)");
+  g.fillStyle = side; g.fillRect(0,0,600,700);
+  const top = g.createLinearGradient(0,50,0,200);           // light from above on the chest
+  top.addColorStop(0,"rgba(255,255,255,.10)"); top.addColorStop(1,"rgba(255,255,255,0)");
+  g.fillStyle = top; g.fillRect(0,0,600,700);
+  g.fillStyle = "rgba(0,0,0,.10)";                          // sleeves slightly darker
+  g.beginPath(); g.moveTo(148,86); g.lineTo(34,214); g.lineTo(106,272); g.lineTo(152,220); g.closePath(); g.fill();
+  g.beginPath(); g.moveTo(452,86); g.lineTo(566,214); g.lineTo(494,272); g.lineTo(448,220); g.closePath(); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.18)"; g.lineWidth = 7;       // sleeve hems
+  g.beginPath(); g.moveTo(40,221); g.lineTo(104,264); g.stroke();
+  g.beginPath(); g.moveTo(560,221); g.lineTo(496,264); g.stroke();
+  g.strokeStyle = "rgba(0,0,0,.10)"; g.lineWidth = 6; g.lineCap = "round";   // soft folds
+  [[200,330,215,520],[395,350,385,560],[300,560,320,660],[170,240,180,300],[430,240,420,300]].forEach(([a,b,c2,d])=>{
+    g.beginPath(); g.moveTo(a,b); g.quadraticCurveTo(a+15,(b+d)/2,c2,d); g.stroke(); });
+  g.restore();
+  g.strokeStyle = "rgba(0,0,0,.28)"; g.lineWidth = 11;      // collar rib
+  g.beginPath(); g.moveTo(242,58); g.quadraticCurveTo(300,102,358,58); g.stroke();
+  g.setLineDash([6,6]); g.lineWidth = 2; g.strokeStyle = "rgba(0,0,0,.25)";   // hem stitch
+  g.beginPath(); g.moveTo(150,664); g.quadraticCurveTo(300,676,452,664); g.stroke();
+  return buildGarment(c, SHIRT_ANCHOR);
+}
+
+const COLORS = ["#1f3a5f","#b23a3a","#2f6b4f","#e8e4da","#222222","#d79b2b"];
+COLORS.forEach((col,i)=>{
+  const b = document.createElement("button");
+  b.className = "sw"; b.type = "button"; b.style.background = col;
+  b.setAttribute("aria-label", "Sample shirt " + col); b.setAttribute("aria-pressed", i===0);
+  b.onclick = () => {
+    document.querySelectorAll(".sw").forEach(x=>x.setAttribute("aria-pressed", x===b));
+    garment = makeShirt(col); render();
+  };
+  $("swatches").appendChild(b);
+});
+garment = makeShirt(COLORS[0]);
+
+/* ---------- Uploaded garment PNG ---------- */
+// Flood-fill from the image border: removes a plain background but keeps the garment's own interior.
+function removeBackground(c){
+  const g = c.getContext("2d"), w = c.width, h = c.height;
+  const im = g.getImageData(0,0,w,h), d = im.data;
+  const corner = [d[0],d[1],d[2]], tol = 40*40*3;
+  const seen = new Uint8Array(w*h), stack = [];
+  for (let x=0;x<w;x++){ stack.push(x, (h-1)*w+x); }
+  for (let y=0;y<h;y++){ stack.push(y*w, y*w+w-1); }
+  while (stack.length){
+    const p = stack.pop(); if (seen[p]) continue; seen[p]=1;
+    const i = p*4, dr=d[i]-corner[0], dg=d[i+1]-corner[1], db=d[i+2]-corner[2];
+    if (d[i+3] < 20 || dr*dr+dg*dg+db*db < tol){
+      d[i+3] = 0;
+      const x = p % w, y = (p / w) | 0;
+      if (x>0) stack.push(p-1); if (x<w-1) stack.push(p+1);
+      if (y>0) stack.push(p-w); if (y<h-1) stack.push(p+w);
+    }
+  }
+  g.putImageData(im,0,0);
+}
+// Read the garment's outline (alpha) and guess neck / shoulder / armpit / hem / sleeve points.
+function autoAnchors(c){
+  const w = c.width, h = c.height, d = c.getContext("2d").getImageData(0,0,w,h).data;
+  const L = new Int32Array(h).fill(-1), R = new Int32Array(h).fill(-1), top = new Int32Array(w).fill(-1);
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) if (d[(y*w+x)*4+3] > 128){
+    if (L[y] < 0) L[y] = x; R[y] = x; if (top[x] < 0) top[x] = y;
+  }
+  let y0 = 0, y1 = h-1; while (y0 < h && L[y0] < 0) y0++; while (y1 > 0 && L[y1] < 0) y1--;
+  const H = y1 - y0; if (H < h*0.3) return null;
+  const wid = y => L[y] < 0 ? 0 : R[y]-L[y];
+  const yHem = Math.round(y1 - H*0.02), hemW = wid(yHem); if (hemW < w*0.2) return null;
+  let yMax = y0; for (let y=y0; y<y0+H*0.5; y++) if (wid(y) > wid(yMax)) yMax = y;
+  const f = (x,y) => [x/w, y/h];
+  let yPit = -1;
+  if (wid(yMax) > hemW*1.25){ for (let y=yMax; y<y1; y++) if (wid(y) <= hemW*1.12){ yPit = y; break; } }
+  const sleeves = yPit > 0;
+  if (!sleeves) yPit = Math.round(y0 + H*0.28);
+  const pitL = {x:L[yPit], y:yPit}, pitR = {x:R[yPit], y:yPit};
+  const sx = Math.round(w*0.01);
+  const seamL = {x:pitL.x+sx, y:top[pitL.x+sx]}, seamR = {x:pitR.x-sx, y:top[pitR.x-sx]};
+  const cx = (pitL.x+pitR.x)/2;
+  let nL = seamL.x, nR = seamR.x;
+  for (let x=seamL.x; x<cx; x++) if (top[x] >= 0 && top[x] < top[nL]) nL = x;
+  for (let x=seamR.x; x>cx; x--) if (top[x] >= 0 && top[x] < top[nR]) nR = x;
+  if (seamL.y < 0 || seamR.y < 0) return null;
+  const A = {
+    neckL:f(nL, top[nL]), neckR:f(nR, top[nR]), seamL:f(seamL.x, seamL.y), seamR:f(seamR.x, seamR.y),
+    pitL:f(pitL.x, pitL.y), pitR:f(pitR.x, pitR.y), hemL:f(L[yHem], yHem), hemR:f(R[yHem], yHem),
+  };
+  if (sleeves){
+    const m = w*0.03;
+    const side = (edge, sign, pit) => {          // sign -1 = left
+      let outY = -1, inY = -1;
+      for (let y=y0; y<Math.min(y1, yPit + H*0.3); y++){
+        const e = edge[y]; if (e < 0 || (e - pit.x)*sign < m) continue;
+        if (outY < 0 || (e - edge[outY])*sign > 0) outY = y;
+        inY = y;
+      }
+      if (outY < 0) return null;
+      let xe = edge[inY]; while (xe >= 0 && xe < w && d[(inY*w+xe)*4+3] > 128) xe -= sign;   // walk inward along the bottom row
+      return { out:f(edge[outY], outY), in:f((edge[inY]+xe)/2 - sign*m*0.3, inY) };
+    };
+    A.slvL = side(L, -1, pitL); A.slvR = side(R, 1, pitR);
+  }
+  return A;
+}
+$("garIn").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = await loadImg(URL.createObjectURL(f));
+  const c = document.createElement("canvas");
+  const k = Math.min(1, 900/Math.max(img.width,img.height));
+  c.width = Math.round(img.width*k); c.height = Math.round(img.height*k);
+  c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  if ($("rmBg").checked) removeBackground(c);
+  const auto = autoAnchors(c);
+  garment = buildGarment(c, auto || SHIRT_ANCHOR);
+  document.querySelectorAll(".sw").forEach(x=>x.setAttribute("aria-pressed", false));
+  status(auto ? "Aap ka kapra lag gaya (points khud dhoonde). Sliders se fitting theek karein."
+              : "Kapre ki shakal saaf nahi mili, andaze se lagaya. Plain background wali, samne se photo behtar hai.", !auto);
+  render();
+};
+
+/* ---------- Person mask (from MediaPipe) ---------- */
+function readMask(res){
+  const m = res.segmentationMasks && res.segmentationMasks[0];
+  if (!m) return null;
+  const r = { w:m.width, h:m.height, d:m.getAsFloat32Array().slice() };
+  res.segmentationMasks.forEach(x => x.close());
+  return r;
+}
+let MW = 1, MH = 1;   // size of the canvas the mask is sampled in
+function M(x, y){
+  if (!mask) return 1;
+  const mx = Math.floor(x*mask.w/MW), my = Math.floor(y*mask.h/MH);
+  if (mx < 0 || my < 0 || mx >= mask.w || my >= mask.h) return 0;
+  return mask.d[my*mask.w + mx];
+}
+// Walk from p along dir until we leave the person. Returns distance, or null if no edge before max.
+function scan(p, dir, max, step){
+  if (!mask || M(p.x,p.y) < 0.5) return null;
+  let miss = 0;
+  for (let t=step; t<=max; t+=step){
+    if (M(p.x+dir.x*t, p.y+dir.y*t) < 0.5){ if (++miss >= 2) return t - step*1.5; }
+    else miss = 0;
+  }
+  return null;
+}
+
+/* ---------- Fit the garment to the body ---------- */
+function fitBody(lm, W, H){
+  const P = i => ({ x:lm[i].x*W, y:lm[i].y*H, z:lm[i].z || 0, v:lm[i].visibility ?? 1 });
+  let J=[P(11),P(12)], E=[P(13),P(14)], Wr=[P(15),P(16)], Ix=[P(19),P(20)], Pk=[P(17),P(18)], Hp=[P(23),P(24)];
+  if (J[0].x > J[1].x) [J,E,Wr,Ix,Pk].forEach(a => a.reverse());    // index 0 = screen-left
+  if (Hp[0].x > Hp[1].x) Hp.reverse();
+  const sh = V.len(V.sub(J[1],J[0])), sMid = V.mid(J[0],J[1]);
+  const a = V.norm(V.sub(J[1],J[0])), d = V.perp(a);              // across (left->right), down
+  const hipsOk = Math.min(Hp[0].v, Hp[1].v) > 0.5;
+  const hMid = hipsOk ? V.mid(Hp[0],Hp[1]) : V.add(sMid, V.mul(d, sh*1.35));
+  const a2 = hipsOk ? V.norm(V.sub(Hp[1],Hp[0])) : a;
+  const hipW = hipsOk ? V.len(V.sub(Hp[1],Hp[0])) : sh*0.62;
+  const step = Math.max(1, sh*0.012);
+  const off = V.mul(d, S.offY*sh);
+  const row = t => ({ c:V.lerp(sMid, hMid, t), a:V.norm(V.lerp(a, a2, clamp(t,0,1))) });
+
+  // Arms: direction, length and thickness of the upper arm.
+  const arms = [0,1].map(i => {
+    const s = i ? 1 : -1, j = J[i], e = E[i];
+    const elbowOk = e.v > 0.3 && V.len(V.sub(e,j)) > sh*0.2;
+    const dir = elbowOk ? V.norm(V.sub(e,j)) : V.norm(V.add(d, V.mul(a, s*0.3)));
+    const upper = elbowOk ? V.len(V.sub(e,j)) : sh*0.9;
+    let half = sh*0.15;
+    if (elbowOk){
+      const m = V.lerp(j, e, 0.5), n = V.perp(dir);
+      const w1 = scan(m, n, sh*0.35, step), w2 = scan(m, V.mul(n,-1), sh*0.35, step);
+      if (w1 != null && w2 != null) half = clamp((w1+w2)/2, sh*0.09, sh*0.21);
+    }
+    // Forearm in front of the body? Wrist clearly seen and nearer to the camera than the torso at that height.
+    const tz = clamp((Wr[i].y - j.y) / Math.max(1, Hp[i].y - j.y), 0, 1), torsoZ = j.z + (Hp[i].z - j.z)*tz;
+    const front = elbowOk && e.v > 0.7 && Wr[i].v > 0.7 && Wr[i].z < torsoZ + 0.03;
+    return { s, j, e, w:Wr[i], ix:Ix[i], pk:Pk[i], dir, upper, half, elbowOk, front };
+  });
+
+  // Where can an arm be on the row line (c, dir)? Distances from c on side s where the arm crosses or sits.
+  const armAt = (c, dir, arm) => {
+    const pts = [arm.j, arm.e, arm.w].filter((p,k) => k === 0 || p.v > 0.3);
+    const n = V.perp(dir), hits = [];
+    for (let k=0; k<pts.length-1; k++){
+      const p = pts[k], q = pts[k+1], dp = V.dot(V.sub(p,c), n), dq = V.dot(V.sub(q,c), n);
+      if (dp*dq > 0 || dp === dq) continue;
+      hits.push(V.dot(V.sub(V.lerp(p, q, dp/(dp-dq)), c), dir) * arm.s);
+    }
+    for (const p of pts.slice(1))             // elbow / wrist close to the row also block it
+      if (Math.abs(V.dot(V.sub(p,c), n)) < arm.half*1.4) hits.push(V.dot(V.sub(p,c), dir) * arm.s);
+    // Below the elbow the forearm can go anywhere (behind the back, onto the hip), but the arm still hangs
+    // from the elbow down the side: the torso edge must stay inside the elbow.
+    if (arm.elbowOk && V.dot(V.sub(c, arm.e), n) > 0) hits.push(V.dot(V.sub(arm.e, c), dir) * arm.s);
+    return hits;
+  };
+  // Half-width of the torso at row t on side s, measured from the mask, guarded against arms and clamped to sane body shapes.
+  const halfAt = (t, i, prior) => {
+    const { c, a:dir } = row(t), arm = arms[i], s = arm.s;
+    let w = scan(c, V.mul(dir, s), sh*1.1, step);
+    // Arm positions well inside the torso mean the arm is in front of / behind it, not beside it: ignore those.
+    const side = armAt(c, dir, arm).filter(k => k > prior*0.75);
+    const ac = side.length ? Math.min(...side) : null;
+    if (ac != null && (w == null || w > ac - arm.half*0.5)) w = ac - arm.half*0.9;
+    if (w == null) w = prior;
+    return clamp(w, prior*0.82, prior*1.3);
+  };
+
+  // Shoulders: how far the shoulder top sits above the joint, and how far the deltoid reaches out.
+  const tops = J.map(j => scan(j, V.mul(d,-1), sh*0.4, step));
+  const hTop = clamp(tops.filter(v => v != null).reduce((m,v,_,A) => m + v/A.length, 0) || sh*0.15, sh*0.08, sh*0.22);
+  const outs = J.map((j,i) => { const v = scan(j, V.mul(a, arms[i].s), sh*0.4, step); return clamp(v ?? sh*0.13, sh*0.07, sh*0.16); });
+  // Neck base.
+  const nc = V.sub(sMid, V.mul(d, hTop + sh*0.12));
+  const nw = [-1,1].map(s => clamp(scan(nc, V.mul(a, s), sh*0.45, step) ?? sh*0.15, sh*0.11, sh*0.18));
+
+  const ease = 1.05 * S.width, extra = sh*0.02;
+  const tPit = 0.3, tHem = 1.02*S.length, tWaist = tPit + (tHem - tPit)*0.55;
+  const priorPit = sh*0.56, priorWaist = sh*0.5, priorHem = Math.max(hipW*0.9, sh*0.5);
+  const sideKeys = i => {
+    const s = arms[i].s, j = J[i];
+    const neck = V.add(nc, V.mul(a, s*nw[i]*1.1));
+    const seam = V.sub(V.add(j, V.mul(a, s*(outs[i]*0.9 + extra))), V.mul(d, hTop*0.85));
+    const at = (t, w) => { const r = row(t); return V.add(r.c, V.mul(r.a, s*(w*ease + extra))); };
+    const wp = halfAt(tPit, i, priorPit);
+    const wh = clamp(halfAt(tHem, i, priorHem), priorHem*0.85, Math.max(priorHem*1.15, wp));
+    const ww = Math.max(halfAt(tWaist, i, priorWaist), Math.min(wp, wh));   // a tee hangs straight, it does not pinch in
+    // Mid-shoulder: the trapezius rises towards the neck, so a straight neck-seam line cuts under it. Measure the top.
+    let mid = V.lerp(neck, seam, 0.5);
+    const from = V.add(V.lerp(nc, j, 0.5), V.mul(d, sh*0.1)), up = scan(from, V.mul(d,-1), sh*0.6, step);
+    if (up != null){
+      const lift = V.dot(V.sub(mid, V.sub(from, V.mul(d, up + sh*0.015))), d);   // > 0: body top is above the line
+      mid = V.sub(mid, V.mul(d, clamp(lift, 0, sh*0.1)));
+    }
+    return [neck, mid, seam, at(tPit, wp), at(tWaist, ww), at(tHem, wh)].map(p => V.add(p, off));
+  };
+  const BL = sideKeys(0), BR = sideKeys(1);
+
+  // Sleeves: from the shoulder seam and armpit, out along the upper arm, as long as the garment's own sleeve.
+  const K = garment.K, gSeamW = V.len(V.sub(K.seamR, K.seamL)), k = V.len(V.sub(BR[2], BL[2])) / gSeamW;
+  const sleeves = [0,1].map(i => {
+    const sv = i ? K.slvR : K.slvL; if (!sv) return null;
+    const G = { S:i ? K.seamR : K.seamL, P:i ? K.pitR : K.pitL, O:sv.out, I:sv.in };
+    const arm = arms[i], Sb = (i ? BR : BL)[2];
+    const Pb = V.add((i ? BR : BL)[3], V.add(V.mul(a, -arm.s*sh*0.06), V.mul(d, sh*0.04)));   // tucked under the torso edge
+    const gLen = V.len(V.sub(V.mid(G.O,G.I), V.mid(G.S,G.P))) * k;
+    const gHalf = V.len(V.sub(G.O,G.I))/2 * k;
+    const C = V.add(V.add(arm.j, off), V.mul(arm.dir, Math.max(gLen, arm.half*1.5)));
+    let n = V.perp(arm.dir); if (V.dot(n, V.sub(Sb,Pb)) < 0) n = V.mul(n,-1);
+    const hw = clamp(gHalf*0.8, arm.half*1.25, arm.half*1.6);   // a sleeve wraps the arm with a little ease
+    // Is the upper arm in front of the torso (elbow inside the shirt)? Then the sleeve goes on top.
+    let front = false;
+    if (arm.elbowOk){
+      const t = V.dot(V.sub(arm.e, sMid), V.norm(V.sub(hMid,sMid))) / V.len(V.sub(hMid,sMid));
+      if (t > tPit && t < tHem){ const r = row(t), kk = V.dot(V.sub(arm.e, r.c), r.a)*arm.s; front = kk < priorWaist*0.8; }
+    }
+    return { G, B:{ S:Sb, P:Pb, O:V.add(C, V.mul(n,hw)), I:V.sub(C, V.mul(n,hw)) }, front, end:C, gLen };
+  });
+  return { BL, BR, arms, sleeves, sh, off, J, sMid, hMid, dbg:{ tops, hTop, outs, nw } };
+}
+
+/* ---------- Warping ---------- */
+const layer = document.createElement("canvas"), lctx = layer.getContext("2d");
+const tmp = document.createElement("canvas"), tctx = tmp.getContext("2d");
+const person = document.createElement("canvas"), pctx = person.getContext("2d");
+const maskCv = document.createElement("canvas"), mctx = maskCv.getContext("2d");
+
+// Draw triangle s (image px) of img onto triangle d (on lctx) with an affine transform.
+function drawTri(img, s, d){
+  const [x0,y0,x1,y1,x2,y2] = s, [u0,v0,u1,v1,u2,v2] = d;
+  const det = (x1-x0)*(y2-y0) - (x2-x0)*(y1-y0); if (Math.abs(det) < 1e-6) return;
+  const a = ((u1-u0)*(y2-y0) - (u2-u0)*(y1-y0)) / det, c = ((u2-u0)*(x1-x0) - (u1-u0)*(x2-x0)) / det;
+  const b = ((v1-v0)*(y2-y0) - (v2-v0)*(y1-y0)) / det, e = ((v2-v0)*(x1-x0) - (v1-v0)*(x2-x0)) / det;
+  const cx = (u0+u1+u2)/3, cy = (v0+v1+v2)/3;
+  lctx.save(); lctx.beginPath();
+  [[u0,v0],[u1,v1],[u2,v2]].forEach(([u,v],i)=>{               // grow clip ~1px so seams don't show
+    const n = V.norm({x:u-cx, y:v-cy}), px = u+n.x*1.2, py = v+n.y*1.2;
+    i ? lctx.lineTo(px,py) : lctx.moveTo(px,py);
+  });
+  lctx.closePath(); lctx.clip();
+  lctx.transform(a, b, c, e, u0 - a*x0 - c*y0, v0 - b*x0 - e*y0);
+  const bx = Math.max(0, Math.floor(Math.min(x0,x1,x2))-2), by = Math.max(0, Math.floor(Math.min(y0,y1,y2))-2);
+  const bw = Math.min(img.width, Math.ceil(Math.max(x0,x1,x2))+2) - bx, bh = Math.min(img.height, Math.ceil(Math.max(y0,y1,y2))+2) - by;
+  if (bw > 0 && bh > 0) lctx.drawImage(img, bx, by, bw, bh, bx, by, bw, bh);
+  lctx.restore();
+}
+// Interpolate a key polyline at fractional index s (extrapolates at both ends).
+function along(keys, s){
+  const i = clamp(Math.floor(s), 0, keys.length-2);
+  return V.lerp(keys[i], keys[i+1], s - i);
+}
+function drawTorso(F){
+  const g = garment, gh = g.full.height;
+  const GL = g.GL, GR = g.GR;
+  const sTop = -clamp(Math.min(GL[0].y, GR[0].y) / Math.max(1, GL[1].y - GL[0].y), 0, 2.4);
+  const sBot = 5 + (gh - Math.max(GL[5].y, GR[5].y)) / Math.max(1, GL[5].y - GL[4].y) + 0.02;
+  const rows = [sTop, sTop/2, 0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, sBot];
+  const cols = [-0.07, 0.25, 0.5, 0.75, 1.07];
+  const grid = rows.map(s => {
+    const gl = along(GL, s), gr = along(GR, s), bl = along(F.BL, s), br = along(F.BR, s);
+    return cols.map(u => ({ g:V.lerp(gl, gr, u), b:V.lerp(bl, br, u) }));
+  });
+  for (let r=0; r<rows.length-1; r++) for (let c=0; c<cols.length-1; c++){
+    const q = [grid[r][c], grid[r][c+1], grid[r+1][c+1], grid[r+1][c]];
+    const tri = (p,s,t) => drawTri(g.torso, [p.g.x,p.g.y,s.g.x,s.g.y,t.g.x,t.g.y], [p.b.x,p.b.y,s.b.x,s.b.y,t.b.x,t.b.y]);
+    tri(q[0],q[1],q[2]); tri(q[0],q[2],q[3]);
+  }
+}
+// Bilinear quad warp of a sleeve: S (seam) -> O (opening outer), P (armpit) -> I (opening inner).
+function drawSleeve(img, sl){
+  const Q = (Z, u, v) => V.lerp(V.lerp(Z.S, Z.O, u), V.lerp(Z.P, Z.I, u), v);
+  const us = [-0.12, 0.33, 0.66, 1.08], vs = [-0.12, 0.5, 1.1];
+  for (let i=0; i<us.length-1; i++) for (let j=0; j<vs.length-1; j++){
+    const c = [[us[i],vs[j]],[us[i+1],vs[j]],[us[i+1],vs[j+1]],[us[i],vs[j+1]]].map(([u,v]) => ({ g:Q(sl.G,u,v), b:Q(sl.B,u,v) }));
+    const tri = (p,s,t) => drawTri(img, [p.g.x,p.g.y,s.g.x,s.g.y,t.g.x,t.g.y], [p.b.x,p.b.y,s.b.x,s.b.y,t.b.x,t.b.y]);
+    tri(c[0],c[1],c[2]); tri(c[0],c[2],c[3]);
+  }
+}
+// The person cut out of the photo (photo pixels where the mask says "person"). Built at most once per frame.
+function getPerson(src, W, H){
+  if (personFrame === frameNo) return person;
+  personFrame = frameNo;
+  if (person.width !== W || person.height !== H){ person.width = W; person.height = H; }
+  if (maskCv.width !== mask.w || maskCv.height !== mask.h){ maskCv.width = mask.w; maskCv.height = mask.h; }
+  const im = mctx.createImageData(mask.w, mask.h), md = im.data;
+  for (let i=0, n=mask.d.length; i<n; i++){ const v = mask.d[i]; md[i*4+3] = v < 0.35 ? 0 : v > 0.65 ? 255 : (v-0.35)*850; }
+  mctx.putImageData(im, 0, 0);
+  pctx.globalCompositeOperation = "source-over"; pctx.clearRect(0,0,W,H);
+  pctx.drawImage(src, 0, 0, W, H);
+  pctx.globalCompositeOperation = "destination-in"; pctx.drawImage(maskCv, 0, 0, W, H);
+  pctx.globalCompositeOperation = "source-over";
+  return person;
+}
+// Put the visible arm (below the sleeve) back on top of the shirt, so hands and forearms in front of the body stay in front.
+function restoreArms(F, src, W, H){
+  if (!mask) return;
+  if (tmp.width !== W || tmp.height !== H){ tmp.width = W; tmp.height = H; }
+  let any = false;
+  tctx.globalCompositeOperation = "source-over"; tctx.clearRect(0,0,W,H);
+  tctx.strokeStyle = "#000"; tctx.lineCap = "round"; tctx.lineJoin = "round";
+  F.arms.forEach((arm, i) => {
+    if (!arm.front) return;
+    const sl = F.sleeves[i], off = F.off;
+    const seg = (p, q, r) => { tctx.lineWidth = r*2; tctx.beginPath(); tctx.moveTo(p.x,p.y); tctx.lineTo(q.x,q.y); tctx.stroke(); any = true; };
+    const e = V.add(arm.e, off);
+    const startLen = (sl ? sl.gLen : 0) + arm.half*1.1;
+    if (startLen < arm.upper) seg(V.add(V.add(arm.j, off), V.mul(arm.dir, startLen)), e, arm.half);
+    if (arm.w.v > 0.4){
+      const w = V.add(arm.w, off);
+      seg(e, w, arm.half*0.85);
+      if (arm.ix.v > 0.3 && arm.pk.v > 0.3){
+        const tip = V.add(arm.w, V.mul(V.sub(V.mid(arm.ix, arm.pk), arm.w), 1.35));
+        seg(w, V.add(tip, off), arm.half*0.95);
+      }
+    }
+  });
+  if (!any) return;
+  tctx.globalCompositeOperation = "source-in";
+  tctx.drawImage(getPerson(src, W, H), 0, 0);
+  tctx.globalCompositeOperation = "source-over";
+  lctx.drawImage(tmp, 0, 0);
+}
+// Light and folds from the photo: keep only local brightness changes (high-pass), so the shirt picks up the body's
+// shadows without taking on the old clothes' colour. Worked out on a small copy, so it is cheap.
+const shadeCv = document.createElement("canvas"), sctx = shadeCv.getContext("2d", { willReadFrequently:true });
+const hpCv = document.createElement("canvas"), hctx = hpCv.getContext("2d");
+let shadeSrc = null;
+function boxBlur(src, w, h, r){
+  if (r < 1) return src;
+  const a = new Float32Array(w*h), b = new Float32Array(w*h), n = r*2+1;
+  for (let y=0; y<h; y++){ let s = 0; const o = y*w;
+    for (let x=-r; x<=r; x++) s += src[o + clamp(x,0,w-1)];
+    for (let x=0; x<w; x++){ a[o+x] = s/n; s += src[o + Math.min(w-1, x+r+1)] - src[o + Math.max(0, x-r)]; } }
+  for (let x=0; x<w; x++){ let s = 0;
+    for (let y=-r; y<=r; y++) s += a[clamp(y,0,h-1)*w + x];
+    for (let y=0; y<h; y++){ b[y*w+x] = s/n; s += a[Math.min(h-1, y+r+1)*w + x] - a[Math.max(0, y-r)*w + x]; } }
+  return b;
+}
+function buildShade(src, W, H){
+  const k = Math.min(1, 260/Math.max(W,H)), w = Math.max(8, Math.round(W*k)), h = Math.max(8, Math.round(H*k));
+  shadeCv.width = w; shadeCv.height = h; sctx.drawImage(src, 0, 0, w, h);
+  const d = sctx.getImageData(0,0,w,h).data, L = new Float32Array(w*h);
+  for (let i=0; i<w*h; i++) L[i] = d[i*4]*0.3 + d[i*4+1]*0.59 + d[i*4+2]*0.11;
+  const sm = boxBlur(L, w, h, 2), big = boxBlur(L, w, h, Math.round(Math.max(w,h)/16));
+  hpCv.width = w; hpCv.height = h;
+  const im = hctx.createImageData(w, h), o = im.data;
+  for (let i=0; i<w*h; i++){
+    const v = 128 + clamp((sm[i]-big[i])*0.55, -24, 6);    // mostly shadows: bright old clothes should not show through
+    o[i*4] = o[i*4+1] = o[i*4+2] = v; o[i*4+3] = 255;
+  }
+  hctx.putImageData(im, 0, 0);
+}
+function applyShade(src, W, H){
+  if (src !== shadeSrc || mode === "cam"){ buildShade(src, W, H); shadeSrc = src; }
+  if (tmp.width !== W || tmp.height !== H){ tmp.width = W; tmp.height = H; }
+  tctx.globalCompositeOperation = "source-over"; tctx.clearRect(0,0,W,H);
+  tctx.drawImage(hpCv, 0, 0, W, H);
+  tctx.globalCompositeOperation = "destination-in"; tctx.drawImage(layer, 0, 0);
+  tctx.globalCompositeOperation = "source-over";
+  lctx.globalCompositeOperation = "soft-light"; lctx.drawImage(tmp, 0, 0);
+  lctx.globalCompositeOperation = "source-over";
+}
+// The shirt may stand a little off the body, but never float over the background. Clip it to the person mask,
+// grown by a small margin (loose fit) and softened (no hard cut-out edge). Worked out on a small copy.
+const clipCv = document.createElement("canvas"), cctx = clipCv.getContext("2d");
+function applyClip(F, W, H){
+  if (!mask) return;
+  const k = Math.min(1, 220/Math.max(mask.w, mask.h)), w = Math.max(8, Math.round(mask.w*k)), h = Math.max(8, Math.round(mask.h*k));
+  const a = new Float32Array(w*h);
+  for (let y=0; y<h; y++){ const my = Math.min(mask.h-1, Math.floor(y/k)) * mask.w;
+    for (let x=0; x<w; x++) a[y*w+x] = mask.d[my + Math.min(mask.w-1, Math.floor(x/k))] > 0.5 ? 1 : 0; }
+  // grow by r (max filter, rows then columns)
+  const r = Math.max(1, Math.round(F.sh*0.03 * w/W)), b = new Float32Array(w*h), c = new Float32Array(w*h);
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++){ let m = 0; for (let t=Math.max(0,x-r); t<=Math.min(w-1,x+r) && !m; t++) m = a[y*w+t]; b[y*w+x] = m; }
+  for (let x=0; x<w; x++) for (let y=0; y<h; y++){ let m = 0; for (let t=Math.max(0,y-r); t<=Math.min(h-1,y+r) && !m; t++) m = b[t*w+x]; c[y*w+x] = m; }
+  const soft = boxBlur(c, w, h, Math.max(1, Math.round(r*0.4)));
+  if (clipCv.width !== w || clipCv.height !== h){ clipCv.width = w; clipCv.height = h; }
+  const im = cctx.createImageData(w, h);
+  for (let i=0; i<w*h; i++) im.data[i*4+3] = clamp((soft[i]-0.25)*2.2, 0, 1)*255;
+  cctx.putImageData(im, 0, 0);
+  lctx.globalCompositeOperation = "destination-in";
+  lctx.imageSmoothingEnabled = true; lctx.imageSmoothingQuality = "high";
+  lctx.drawImage(clipCv, 0, 0, W, H);
+  lctx.globalCompositeOperation = "source-over";
+}
+function drawGarment(lm, src, W, H){
+  MW = W; MH = H;
+  const F = fitBody(lm, W, H); window.wv && (wv.F = F);
+  if (layer.width !== W || layer.height !== H){ layer.width = W; layer.height = H; } else lctx.clearRect(0,0,W,H);
+  F.sleeves.forEach((sl,i) => { if (sl && !sl.front) drawSleeve(i ? garment.sleeveR : garment.sleeveL, sl); });
+  drawTorso(F);
+  if (S.shade) applyShade(src, W, H);
+  restoreArms(F, src, W, H);
+  F.sleeves.forEach((sl,i) => { if (sl && sl.front) drawSleeve(i ? garment.sleeveR : garment.sleeveL, sl); });
+  applyClip(F, W, H);
+  ctx.save(); ctx.globalAlpha = S.opacity; ctx.drawImage(layer,0,0); ctx.restore();
+  return F;
+}
+function drawPoints(lm, F, W, H){
+  const r = Math.max(4, W/160);
+  ctx.fillStyle = "#00e0a0";
+  [11,12,13,14,15,16,23,24].forEach(i=>{ ctx.beginPath(); ctx.arc(lm[i].x*W, lm[i].y*H, r, 0, 7); ctx.fill(); });
+  if (!F) return;
+  ctx.strokeStyle = "#ff3d7f"; ctx.lineWidth = Math.max(2, W/400);
+  [F.BL, F.BR].forEach(keys => { ctx.beginPath(); keys.forEach((p,i) => i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y)); ctx.stroke(); });
+  F.sleeves.forEach(sl => { if (!sl) return; const b = sl.B; ctx.beginPath(); [b.S,b.O,b.I,b.P].forEach((p,i)=> i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y)); ctx.stroke(); });
+}
+function render(){
+  if (mode === "photo" && photo){
+    frameNo++;
+    out.width = photo.width; out.height = photo.height;
+    ctx.drawImage(photo,0,0);
+    if (lastLm){ const F = drawGarment(lastLm, photo, out.width, out.height); if ($("showPts").checked) drawPoints(lastLm, F, out.width, out.height); }
+  }
+}
+
+/* ---------- Photo mode ---------- */
+function loadImg(src){ return new Promise((ok,no)=>{ const i=new Image(); i.crossOrigin="anonymous"; i.onload=()=>ok(i); i.onerror=no; i.src=src; }); }
+async function usePhoto(src){
+  stopCam();
+  const det = poseFull || poseLite;
+  if (!det){ status("Model abhi load ho raha hai, thora intezar karein.", true); return; }
+  const img = await loadImg(src);
+  const k = Math.min(1, 1280/Math.max(img.width,img.height));   // keep it light for weak laptops
+  const c = document.createElement("canvas"); c.width = Math.round(img.width*k); c.height = Math.round(img.height*k);
+  c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  photo = c; mode = "photo";
+  if (det === poseLite) await poseLite.setOptions({ runningMode:"IMAGE" });
+  const t0 = performance.now();
+  const res = det.detect(c);
+  lastLm = res.landmarks[0] || null;
+  mask = readMask(res);
+  showStage();
+  render();
+  $("saveBtn").disabled = false;
+  if (lastLm) status(`Body mil gayi (${Math.round(performance.now()-t0)} ms). Rang badlein ya sliders chalayein.`);
+  else status("Photo mein body nahi mili. Samne se, poore kandhon wali photo try karein.", true);
+}
+$("photoIn").onchange = e => { const f = e.target.files[0]; if (f) usePhoto(URL.createObjectURL(f)); };
+
+/* ---------- Live camera mode ---------- */
+async function startCam(){
+  if (!poseLite) return;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"user", width:{ideal:640}, height:{ideal:480} }, audio:false });
+  } catch (err) { status("Camera nahi khula: " + err.message, true); return; }
+  vid.srcObject = stream; await vid.play();
+  await poseLite.setOptions({ runningMode:"VIDEO" });
+  mode = "cam"; showStage(); out.classList.add("mirror");
+  out.width = vid.videoWidth; out.height = vid.videoHeight;
+  $("camBtn").textContent = "Camera band"; $("saveBtn").disabled = false;
+  status("Camera chal raha hai. Thora peeche ho kar kandhe aur kamar frame mein layein.");
+  const loop = () => {
+    if (mode !== "cam") return;
+    if (vid.currentTime !== lastVidT){
+      lastVidT = vid.currentTime; frameNo++;
+      const res = poseLite.detectForVideo(vid, performance.now());
+      lastLm = res.landmarks[0] || null;
+      mask = readMask(res);
+      ctx.drawImage(vid,0,0,out.width,out.height);
+      if (lastLm){ const F = drawGarment(lastLm, vid, out.width, out.height); if ($("showPts").checked) drawPoints(lastLm, F, out.width, out.height); }
+    }
+    rafId = requestAnimationFrame(loop);
+  };
+  loop();
+}
+function stopCam(){
+  if (stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; }
+  cancelAnimationFrame(rafId); out.classList.remove("mirror");
+  $("camBtn").textContent = "Live camera";
+  if (mode === "cam") mode = "none";
+}
+$("camBtn").onclick = () => mode === "cam" ? stopCam() : startCam();
+
+function showStage(){ out.hidden = false; $("empty").hidden = true; }
+
+/* ---------- Controls ---------- */
+[["sW","width"],["sL","length"],["sY","offY"],["sO","opacity"]].forEach(([id,key])=>{
+  const el = $(id), o = el.nextElementSibling;
+  const upd = () => { S[key] = +el.value; o.textContent = (+el.value).toFixed(2); render(); };
+  el.oninput = upd; upd();
+});
+$("showPts").onchange = render;
+$("shade").onchange = () => { S.shade = $("shade").checked; render(); };
+$("saveBtn").onclick = () => {
+  let src = out;
+  if (out.classList.contains("mirror")){            // bake the mirror into the saved image
+    src = document.createElement("canvas"); src.width = out.width; src.height = out.height;
+    const g = src.getContext("2d"); g.translate(out.width,0); g.scale(-1,1); g.drawImage(out,0,0);
+  }
+  const a = document.createElement("a"); a.download = "tryon.png"; a.href = src.toDataURL("image/png"); a.click();
+};
+
+/* ---------- Load MediaPipe ----------
+   Lite model first (fast start, used for live camera). The more accurate full model loads after it, for photos. */
+const MODEL = n => `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_${n}/float16/1/pose_landmarker_${n}.task`;
+async function makePose(files, name){
+  const opts = delegate => ({ baseOptions:{ modelAssetPath:MODEL(name), delegate }, runningMode:"IMAGE", numPoses:1, outputSegmentationMasks:true });
+  try { return await PoseLandmarker.createFromOptions(files, opts("GPU")); }
+  catch { return await PoseLandmarker.createFromOptions(files, opts("CPU")); }
+}
+(async () => {
+  try {
+    const files = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    poseLite = await makePose(files, "lite");
+    status("Tayyar! Photo upload karein ya Live camera chalayein.");
+    try { poseFull = await makePose(files, "full"); } catch (err) { console.warn("full model failed, using lite", err); }
+    if (mode === "photo" && photo && poseFull){            // photo was done with lite: redo it with the better model
+      const res = poseFull.detect(photo);
+      if (res.landmarks[0]){ lastLm = res.landmarks[0]; mask = readMask(res); render(); status("Behtar model se fitting dobara ki gayi."); }
+    }
+  } catch (err) {
+    status("Model load nahi hua (internet check karein): " + err.message, true);
+  }
+})();
+
+window.wv = { usePhoto, get ready(){ return !!poseFull; }, get lm(){ return lastLm; } };   // test hook
+</script>
+</body>
+</html>

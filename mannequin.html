@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WearVision – Mannequin Try-On</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e3e1dc; --accent:#1f6f5c; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 20px 4px; display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+  header a { color:var(--accent); font-size:13px; }
+  main { display:grid; grid-template-columns:minmax(280px,1fr) minmax(0,1.25fr); gap:16px; padding:16px 20px 24px; max-width:1200px; }
+  @media (max-width:820px){ main { grid-template-columns:1fr; } }
+  .stage, .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .stage { display:flex; flex-direction:column; align-items:center; gap:10px; }
+  #stage { width:100%; max-height:72vh; aspect-ratio:320/870; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:999px; padding:3px; background:#faf9f7; }
+  .seg button { border:0; background:none; padding:7px 16px; border-radius:999px; cursor:pointer; font:inherit; color:var(--muted); }
+  .seg button[aria-pressed=true] { background:var(--accent); color:#fff; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
+  button.btn { font:inherit; border:1px solid var(--line); background:#fff; padding:8px 14px; border-radius:8px; cursor:pointer; }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .worn { font-size:13px; color:var(--muted); text-align:center; min-height:20px; }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .tabs button { font:inherit; border:1px solid var(--line); background:#fff; padding:6px 14px; border-radius:999px; cursor:pointer; }
+  .tabs button[aria-selected=true] { border-color:var(--ink); background:var(--ink); color:#fff; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:10px; }
+  .card { border:1px solid var(--line); border-radius:10px; background:#fbfaf8; padding:6px 6px 8px; cursor:pointer; text-align:center; font:inherit; font-size:13px; color:var(--ink); }
+  .card svg { width:100%; height:130px; display:block; }
+  .card[aria-pressed=true] { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); background:#fff; }
+  .card small { display:block; color:var(--muted); font-size:11px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:16px 0 8px; }
+  .swatches { display:flex; gap:8px; flex-wrap:wrap; }
+  .sw { width:30px; height:30px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px var(--line); cursor:pointer; padding:0; }
+  .sw[aria-pressed=true] { box-shadow:0 0 0 2px var(--accent); }
+  .hint { color:var(--muted); font-size:13px; }
+  .card img { width:100%; height:130px; object-fit:contain; display:block; }
+  .card .price { color:var(--accent); font-weight:600; font-size:12px; }
+  .form { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  @media (max-width:520px){ .form { grid-template-columns:1fr; } }
+  .form label.f { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted); }
+  .form input:not([type]), .form input[type=text], .form select { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+  label.btn { display:inline-flex; align-items:center; font:inherit; border:1px solid var(--line); background:#fff; padding:8px 14px; border-radius:8px; cursor:pointer; }
+  .primary { background:var(--accent) !important; color:#fff !important; border-color:var(--accent) !important; }
+  input[type=file] { position:absolute; width:1px; height:1px; opacity:0; }
+  label.btn:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+  .check { font-size:13px; display:flex; gap:6px; align-items:center; }
+  .slider { display:grid; grid-template-columns:96px 1fr; align-items:center; gap:8px; font-size:13px; margin:6px 0; }
+  .plist { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px; }
+  .pitem { border:1px solid var(--line); border-radius:10px; padding:6px; font-size:13px; text-align:center; background:#fbfaf8; }
+  .pitem img { width:100%; height:100px; object-fit:contain; }
+  .pitem .row button { font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
+  #stage.editing { cursor:move; touch-action:none; }
+  .status { font-size:13px; color:var(--accent); min-height:18px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>WearVision: Mannequin Try-On</h1>
+    <p>Kapra chuno, mannequin pe foran dikhega. Koi photo upload nahi, sab browser mein.</p>
+  </div>
+  <a href="index.html">Apni photo wala demo (L1) →</a>
+</header>
+<main>
+  <section class="stage">
+    <div class="seg" role="group" aria-label="Mannequin" id="genderSeg">
+      <button type="button" data-g="f" aria-pressed="true">Female</button>
+      <button type="button" data-g="m" aria-pressed="false">Male</button>
+    </div>
+    <div class="seg" role="group" aria-label="View" id="viewSeg">
+      <button type="button" data-v="front" aria-pressed="true">Saamne</button>
+      <button type="button" data-v="back" aria-pressed="false">Peeche</button>
+    </div>
+    <svg id="stage" viewBox="-160 20 320 870" role="img" aria-label="Mannequin"></svg>
+    <div class="worn" id="worn"></div>
+    <div class="row">
+      <button type="button" class="btn" id="rand">Random outfit</button>
+      <button type="button" class="btn" id="clear">Saaf karo</button>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="grid" id="grid"></div>
+    <h2 id="colTitle">Rang</h2>
+    <div class="swatches" id="sw"></div>
+    <p class="hint" id="colHint"></p>
+    <div id="shop" hidden>
+      <h2 style="margin-top:0">1. Mannequin ki photo (ek dafa)</h2>
+      <p class="hint">Apne asli mannequin ki <b>khaali</b> (bina kapron ke) photo lo. Phone tripod pe rakho aur jagah, zoom aur roshni yaad rakho: har kapra isi jagah se khinchna hai. Ye photo lagte hi website pe drawing ki jagah asli mannequin dikhega.</p>
+      <div class="plist" id="baseSlots"></div>
+      <h2>2. Kapre</h2>
+      <p class="hint" id="modeHint"></p>
+      <p class="hint">Yahan dukaan wala apne kapron ki photo daal ke mannequin pe set karta hai. <b>Behtareen photo:</b> saamne se, sada/white background, kapra hanger ya mannequin pe (aasteen neeche latakti hui). Zameen pe phaila hua (flat-lay) kapra theek nahi baithta.</p>
+      <div class="row" style="justify-content:flex-start">
+        <label class="btn primary">+ Nayi product photo <input type="file" accept="image/*" id="pFile"></label>
+        <label class="check"><input type="checkbox" id="pBg" checked> Background hatao</label>
+      </div>
+      <p class="status" id="pStatus" role="status"></p>
+      <div id="fitBox" hidden>
+        <div class="form">
+          <label class="f">Naam <input type="text" id="pName" placeholder="Misal: Blue Denim Shirt"></label>
+          <label class="f">Qeemat (Rs) <input type="text" id="pPrice" inputmode="numeric" placeholder="2499"></label>
+          <label class="f">Qisam <select id="pCat"><option value="top">Top (shirt, kurta, hoodie)</option><option value="bottom">Bottom (pant, shalwar, skirt)</option><option value="full">Dress (poora)</option></select></label>
+          <label class="f">Kis ke liye <select id="pG"><option value="f">Female</option><option value="m">Male</option><option value="fm">Dono</option></select></label>
+        </div>
+        <div class="row" style="justify-content:flex-start;margin-top:10px">
+          <label class="btn">Back photo (optional) <input type="file" accept="image/*" id="pFileBack"></label>
+          <button type="button" class="btn" id="pBackDel" hidden>Back photo hatao</button>
+          <span class="hint" id="pBackInfo"></span>
+        </div>
+        <h2>Fitting <span style="text-transform:none;letter-spacing:0">(mannequin pe photo ko kheench ke bhi hila sakte ho, scroll se size)</span></h2>
+        <div id="sliders"></div>
+        <p class="hint" id="fitHint"></p>
+        <div class="row" style="justify-content:flex-start">
+          <button type="button" class="btn primary" id="pSave">Save product</button>
+          <button type="button" class="btn" id="pCancel">Cancel</button>
+        </div>
+      </div>
+      <h2>Aap ke products</h2>
+      <div class="plist" id="pList"></div>
+      <div class="row" style="justify-content:flex-start;margin-top:12px">
+        <button type="button" class="btn" id="pExport">products.json download</button>
+        <label class="btn">products.json load <input type="file" accept=".json,application/json" id="pImport"></label>
+      </div>
+      <p class="hint">Website pe lagane ke liye: download ki hui <code>products.json</code> ko <code>mannequin.html</code> ke saath usi folder mein rakh do. Har visitor ko yahi products dikhenge. Products abhi sirf is browser mein save hain.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---------- body measurements (x = half-width from centre line, y down) ----------
+const BODY = {
+  // fit/athletic proportions: female hourglass with a slim waist, male V-taper (broad chest, narrow waist)
+  f: {
+    head:{cy:76, rx:30, ry:40}, neck:{half:12, top:106, base:150}, waist:332, maxW:61, foot:13,
+    torso:[[0,148,1],[14,150],[25,161],[44,168],[60,172],[58,196],[50,224],[56,254],[45,288],[35,332],[46,372],[61,410],[58,452],[0,478,1]],
+    leg:[[29,440,29],[29,560,22],[27,655,14],[28,722,18],[24,838,8],[24,852,7]],
+    arm:[[50,184,13],[59,262,11],[66,345,8],[71,410,9],[77,480,6],[80,500,8],[81,538,5]],
+  },
+  m: {
+    head:{cy:74, rx:32, ry:42}, neck:{half:17, top:104, base:150}, waist:342, maxW:68, foot:16,
+    torso:[[0,148,1],[21,150],[35,164],[60,171],[82,177],[81,200],[71,226],[68,256],[58,300],[48,342],[51,380],[55,412],[55,452],[0,478,1]],
+    leg:[[28,440,28],[29,560,25],[27,655,16],[28,722,21],[25,838,9],[25,852,8]],
+    arm:[[70,188,19],[80,264,16],[87,350,11],[91,415,13],[95,485,8],[97,505,10],[98,546,7]],
+  },
+};
+
+// ---------- geometry helpers ----------
+const f1 = n => Math.round(n*10)/10;
+// points: [x, y, corner]; smooth Catmull-Rom, corner points get no tangent
+function pathD(pts){
+  const n = pts.length, g = i => pts[(i+n)%n];
+  let d = `M${f1(pts[0][0])},${f1(pts[0][1])}`;
+  for (let i=0;i<n;i++){
+    const p0=g(i-1), p1=g(i), p2=g(i+1), p3=g(i+2);
+    const c1 = p1[2] ? p1 : [p1[0]+(p2[0]-p0[0])/6, p1[1]+(p2[1]-p0[1])/6];
+    const c2 = p2[2] ? p2 : [p2[0]-(p3[0]-p1[0])/6, p2[1]-(p3[1]-p1[1])/6];
+    d += `C${f1(c1[0])},${f1(c1[1])} ${f1(c2[0])},${f1(c2[1])} ${f1(p2[0])},${f1(p2[1])}`;
+  }
+  return d+'Z';
+}
+// right half (starts and ends on x=0) -> full symmetric outline
+const mirrorFull = h => h.concat(h.slice(1,-1).reverse().map(p=>[-p[0],p[1],p[2]]));
+const flip = line => line.map(p=>[-p[0],p[1],p[2]]);
+// centre line [x,y,halfWidth] -> closed outline
+function tube(line, ease=0, flatEnd=false, flatStart=false){
+  const R=[], L=[], n=line.length;
+  for (let i=0;i<n;i++){
+    const a=line[Math.max(0,i-1)], b=line[Math.min(n-1,i+1)];
+    let tx=b[0]-a[0], ty=b[1]-a[1]; const l=Math.hypot(tx,ty)||1; tx/=l; ty/=l;
+    const w=line[i][2]+ease;
+    R.push([line[i][0]-ty*w, line[i][1]+tx*w, 0]);
+    L.push([line[i][0]+ty*w, line[i][1]-tx*w, 0]);
+  }
+  if (flatEnd){ R[n-1][2]=1; L[n-1][2]=1; }
+  if (flatStart){ R[0][2]=1; L[0][2]=1; }
+  return R.concat(L.reverse());
+}
+const lerp3 = (a,b,t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+const pointAt = (line,t) => { const i=Math.min(Math.floor(t), line.length-2); return lerp3(line[i], line[i+1], t-i); };
+function sliceIdx(line, t0, t1){
+  const out=[pointAt(line,t0)];
+  for (let i=Math.floor(t0)+1;i<t1;i++) out.push(line[i]);
+  out.push(pointAt(line,t1));
+  return out;
+}
+function tAtY(line, y){
+  for (let i=1;i<line.length;i++) if (y<=line[i][1]) return i-1+(y-line[i-1][1])/(line[i][1]-line[i-1][1]);
+  return line.length-1;
+}
+const sliceY = (line,y0,y1) => sliceIdx(line, tAtY(line,y0), tAtY(line,y1));
+function halfAt(B,y){
+  const p=B.torso.slice(1,-1);
+  if (y<=p[0][1]) return p[0][0];
+  for (let i=1;i<p.length;i++) if (y<=p[i][1]){ const a=p[i-1],b=p[i]; return a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]); }
+  return p[p.length-1][0];
+}
+function shade(hex, amt){
+  const n=parseInt(hex.slice(1),16); let r=n>>16, g=n>>8&255, b=n&255;
+  const t = amt<0 ? 0 : 255, k = Math.abs(amt);
+  r=Math.round(r+(t-r)*k); g=Math.round(g+(t-g)*k); b=Math.round(b+(t-b)*k);
+  return '#'+((1<<24)+(r<<16)+(g<<8)+b).toString(16).slice(1);
+}
+const isDark = hex => { const n=parseInt(hex.slice(1),16); return ((n>>16)*.3+(n>>8&255)*.59+(n&255)*.11) < 110; };
+
+// draw closed outlines as one garment: outline strokes first, fills on top (hides inner seams), then soft shading
+// ov: shading overlay per part (arm pieces use one fixed gradient per side so separate pieces line up)
+const ARM_OV = ['url(#ashR)','url(#ashL)'];
+function garment(parts, c, ov){
+  const ds = parts.map(pathD), sk = shade(c,-.35);
+  return ds.map(d=>`<path d="${d}" fill="none" stroke="${sk}" stroke-width="2.2" stroke-linejoin="round"/>`).join('')
+       + ds.map(d=>`<path d="${d}" fill="${c}"/>`).join('')
+       + ds.map((d,i)=>`<path d="${d}" fill="${ov?ov[i]:'url(#sh)'}"/>`).join('');
+}
+const ln = (d, c, w=1.3, extra='') => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const dot = (x,y,r,c) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="${c}"/>`;
+const both = fn => fn(1)+fn(-1);
+
+// ---------- garment building blocks ----------
+// torso of a top: right half outline + hem half-width
+// which side of the mannequin is shown; set by compose()
+let VIEW = 'front';
+const BK = () => VIEW=='back';
+function topShape(B, o){
+  if (BK()) o = {...o, dip:Math.min(o.dip, B.neck.base+5), v:0};   // the back neckline sits high
+  const pts=[[0,o.dip,o.v?1:0],[B.neck.half+(o.nw??3), B.neck.base-1, 1]];
+  for (const [x,y] of B.torso.slice(1,-1)){
+    if (y<=B.neck.base+5 || y>=Math.min(o.hem,470)-10) continue;
+    const xx = y>210 ? x+(B.maxW-x)*(o.loose||0) : x;
+    pts.push([xx + o.ease*(y<185?.4:1), y, 0]);
+  }
+  let hw = halfAt(B, Math.min(o.hem,452));
+  hw = hw + (B.maxW-hw)*(o.loose||0) + o.ease + (o.flare||0);
+  pts.push([hw,o.hem,1], [0,o.hem+(o.curve||0),0]);
+  return {pts:mirrorFull(pts), hw};
+}
+// shoulder line = torso points from the neck to the shoulder tip (the widest of the first few points)
+const shoulderPts = B => { const p=B.torso.slice(1,7); const k=p.reduce((m,q,i)=>q[0]>p[m][0]?i:m,0); return p.slice(0,k+1); };
+const shoulderTip = B => shoulderPts(B).at(-1);
+function shoulderY(B, x){
+  const p=shoulderPts(B);
+  if (x<=p[0][0]) return p[0][1];
+  for (let i=1;i<p.length;i++) if (x<=p[i][0]) return p[i-1][1]+(p[i][1]-p[i-1][1])*(x-p[i-1][0])/(p[i][0]-p[i-1][0]);
+  return p.at(-1)[1];
+}
+// sleeve: outer top corner is pinned to the shoulder tip so it joins the torso cleanly
+function sleeves(B, t, ease){
+  const line=sliceIdx(B.arm,0,t), tip=shoulderTip(B);
+  return [line, flip(line)].map(l=>{
+    const pts=tube(l,ease,true), last=pts.length-1;
+    const o = Math.abs(pts[0][0]) > Math.abs(pts[last][0]) ? 0 : last;
+    const s=Math.sign(l[0][0]), i=o?0:last, nk=B.torso[1];
+    pts[o] = [s*(tip[0]+ease*.4-1), tip[1]+2, 1];
+    // inner top corner sits on the shoulder line too, so no bare arm shows above the sleeve
+    const ix=Math.max(nk[0]+4, Math.abs(pts[i][0]));
+    pts[i] = [s*ix, shoulderY(B,ix)+3, 1];
+    return pts;
+  });
+}
+const cuffs = (B,t0,t1,ease) => { const s=sliceIdx(B.arm,t0,t1); return [tube(s,ease,true,true), tube(flip(s),ease,true,true)]; };
+function pants(B, o){
+  const pel=[[0,o.top,1],[halfAt(B,o.top)+o.ease, o.top, 1]];
+  for (const [x,y] of B.torso.slice(1,-1)) if (y>o.top+6 && y<456) pel.push([x+o.ease,y,0]);
+  pel.push([0,488,0]);
+  const ex=o.extra||[], leg=B.leg.map((p,i)=>[p[0]+(o.shift||0), p[1], p[2]+o.ease+(ex[i]||0)]);
+  const L=sliceY(leg,440,o.len);
+  return {parts:[mirrorFull(pel), tube(L,0,true,true), tube(flip(L),0,true,true)], leg};
+}
+function waistDetails(B, o, c){
+  const w=halfAt(B,o.top)+o.ease, y=o.top+9;
+  return ln(`M${-w+1},${y} L${w-1},${y}`, c)
+    + both(s=>`<rect x="${f1(s>0?w-12:-w+8)}" y="${o.top}" width="4" height="11" rx="1" fill="none" stroke="${c}" stroke-width="1"/>`);
+}
+
+// ---------- catalogue ----------
+const C = {
+  basic:['#f4f2ee','#1e1e22','#24395e','#b8322f','#5d6b3a','#d9a42b','#9fb7d6','#e7a9b4'],
+  denim:['#3b5b8c','#1f2f4d','#6f8fb8','#2b2b2e','#c9d3df'],
+  chino:['#c8b08a','#1f2a3d','#55603e','#8a8a86','#efe6d4'],
+  desi:['#f4f2ee','#e9dcc3','#1e1e22','#24395e','#7b2331','#2f5b4a','#8a6a9e'],
+  kurti:['#7b2331','#c2477a','#2f5b4a','#e6b33a','#24395e','#f2e6dc'],
+};
+
+// back collar seen from behind: a band hugging the neck
+const backCollar = (B,c,h,wide) => { const nh=B.neck.half;
+  return garment([mirrorFull([[0,B.neck.base-h,0],[nh+2,B.neck.base-h-2,1],[nh+wide,B.neck.base+4,1],[0,B.neck.base+h+2,0]])], shade(c,.05)); };
+const ITEMS = [
+  { id:'tshirt', name:'T-Shirt', cat:'top', g:'fm', colors:C.basic, draw(B,c,g){
+      const t=topShape(B,{dip:B.neck.base+14, ease:5, hem:g=='m'?462:440, loose:g=='m'?.55:.2});
+      const nh=B.neck.half+3, d=shade(c,-.3);
+      const neck = BK() ? ln(`M${-nh},${B.neck.base+2} Q0,${B.neck.base+12} ${nh},${B.neck.base+2}`, d)
+                        : ln(`M${-nh},${B.neck.base+3} Q0,${B.neck.base+30} ${nh},${B.neck.base+3}`, d);
+      return { torso: garment([t.pts],c) + neck, sl:[g=='m'?1:.95,8] };
+  }},
+  { id:'polo', name:'Polo', cat:'top', g:'fm', colors:C.basic, draw(B,c,g){
+      const t=topShape(B,{dip:B.neck.base+12, ease:5, hem:g=='m'?462:440, loose:g=='m'?.5:.2});
+      const nh=B.neck.half, d=shade(c,-.32), coll=[[2,172,1],[nh+2,144,1],[nh+15,151,1],[18,172,1]];
+      const det = BK() ? backCollar(B,c,5,13)
+        : garment([coll, flip(coll)], shade(c,.06)) + ln(`M-5,170 L-5,226 L5,226 L5,170`, d) + dot(0,190,2,d) + dot(0,210,2,d);
+      return { torso: garment([t.pts],c) + det, sl:[g=='m'?.8:.72,6], cuff:[g=='m'?.68:.6,6,-.06] };
+  }},
+  { id:'shirt', name:'Formal Shirt', cat:'top', g:'fm', colors:['#f4f2ee','#bcd3ea','#e7a9b4','#1e1e22','#24395e','#d9d3c4'], draw(B,c,g){
+      const hem=g=='m'?482:458, t=topShape(B,{dip:194, v:1, nw:2, ease:6, hem, loose:g=='m'?.5:.25, curve:12});
+      const nh=B.neck.half, d=shade(c,-.32), coll=[[1,196,1],[nh+1,143,1],[nh+15,149,1],[24,186,1]];
+      let det;
+      if (BK()){ const yw=halfAt(B,196)+6;   // shoulder yoke seam + centre box pleat
+        det = ln(`M${-yw},196 Q0,202 ${yw},196`, d, 1) + ln(`M-6,200 L-6,240 M6,200 L6,240`, d, 1) + backCollar(B,c,7,16);
+      } else {
+        let btn=''; for (let y=214;y<hem;y+=36) btn+=dot(0,y,2.2,d);
+        det = ln(`M4,196 L4,${hem+10}`, d, 1) + btn + ln(`M-42,232 L-20,232 L-20,262 Q-31,268 -42,262 Z`, d, 1) + garment([coll, flip(coll)], shade(c,.05));
+      }
+      return { torso: garment([t.pts],c) + det, sl:[4,5], cuff:[3.72,6,-.04] };
+  }},
+  { id:'hoodie', name:'Hoodie', cat:'top', g:'fm', colors:C.basic, draw(B,c,g){
+      const hem=g=='m'?470:452, t=topShape(B,{dip:B.neck.base+12, nw:5, ease:11, hem, loose:.85});
+      const hw=t.hw, d=shade(c,-.3), nh=B.neck.half+6;
+      const band=mirrorFull([[0,hem-14,1],[hw,hem-14,1],[hw-2,hem,1],[0,hem,0]]);
+      let det;
+      if (BK()){   // the hood hangs down the back
+        const hood=mirrorFull([[0,B.neck.base-2,0],[nh+8,B.neck.base-4,0],[nh+14,180,0],[nh+6,226,0],[0,250,1]]);
+        det = garment([hood], shade(c,-.05)) + ln(`M0,${B.neck.base+2} L0,246`, d, 1);
+      } else {
+        det = ln(`M-40,${hem-14} L-30,${hem-82} L30,${hem-82} L40,${hem-14}`, d)
+          + ln(`M-30,${hem-82} Q-22,${hem-50} -38,${hem-22} M30,${hem-82} Q22,${hem-50} 38,${hem-22}`, d, 1)
+          + ln(`M${-nh},150 Q0,190 ${nh},150`, shade(c,-.12), 8) + ln(`M${-nh},150 Q0,190 ${nh},150`, d, 1)
+          + both(s=>ln(`M${s*8},170 L${s*10},236`, shade(c,-.2), 2) + dot(s*10,238,2.4,shade(c,-.4)));
+      }
+      return { torso: garment([t.pts],c) + garment([band], shade(c,-.07)) + det, sl:[4,9], cuff:[3.65,8,-.07] };
+  }},
+  { id:'tank', name:'Tank Top', cat:'top', g:'f', colors:C.basic, draw(B,c){
+      // back: racerback straps meeting between the shoulder blades
+      const pts = BK() ? [[0,196,0],[12,184,0],[21,158,1],[31,158,1],[30,196,0],[halfAt(B,232)+2,234,1]]
+                       : [[0,218,0],[18,206,0],[23,158,1],[33,158,1],[37,192,0],[halfAt(B,226)+2,228,1]];
+      for (const [x,y] of B.torso.slice(1,-1)) if (y>238 && y<430) pts.push([x+2,y,0]);
+      pts.push([halfAt(B,440)+3,440,1],[0,440,0]);
+      return { torso: garment([mirrorFull(pts)],c) };
+  }},
+  { id:'kurta', name:'Kurta', cat:'top', g:'m', colors:C.desi, vb:'-135 110 270 560', draw(B,c){
+      const t=topShape(B,{dip:162, nw:2, ease:8, hem:640, loose:.9, flare:12}), d=shade(c,-.3), nh=B.neck.half+2;
+      const det = BK() ? backCollar(B,c,6,4)
+        : ln(`M${-nh},148 Q0,172 ${nh},148`, d, 2.4) + ln(`M-6,162 L-6,264 L6,264 L6,162`, d) + dot(0,186,2.2,d) + dot(0,212,2.2,d) + dot(0,238,2.2,d);
+      return { torso: garment([t.pts],c) + det + both(s=>ln(`M${s*(t.hw-1)},640 L${s*(t.hw-4)},566`, d, 1.4)),
+               sl:[4,7], cuff:[3.75,7,-.05] };
+  }},
+  { id:'kurti', name:'Kurti', cat:'top', g:'f', colors:C.kurti, vb:'-135 110 270 560', draw(B,c){
+      const t=topShape(B,{dip:212, v:1, ease:6, hem:612, loose:.35, flare:22});
+      const e = isDark(c) ? '#d8b45a' : shade(c,-.4), nh=B.neck.half+9, dash='stroke-dasharray="2 3"';
+      const neck = BK() ? ln(`M${-nh+3},154 Q0,166 ${nh-3},154`, e, 3, dash) : ln(`M${-nh},152 L0,202 L${nh},152`, e, 3, dash);
+      return { torso: garment([t.pts],c) + neck
+                 + ln(`M${-t.hw+4},600 L${t.hw-4},600`, e, 3, dash) + both(s=>ln(`M${s*(t.hw-1)},612 L${s*(t.hw-5)},540`, shade(c,-.3), 1.4)),
+               sl:[3,5], cuff:[2.8,5,-.05],
+               front: both(s=>{ const p=pointAt(B.arm,2.9), w=p[2]+4; return ln(`M${s*(p[0]-w)},${p[1]-1} L${s*(p[0]+w)},${p[1]+2}`, e, 3, dash); }) };
+  }},
+  { id:'jeans', name:'Jeans', cat:'bottom', g:'fm', colors:C.denim, draw(B,c,g){
+      const o={top:g=='m'?372:346, ease:4, len:850, extra:[2,0,0,0,2,3]}, p=pants(B,o), d=shade(c,-.35), st='#d6a54a', sd='stroke-dasharray="3 2"';
+      const w40=halfAt(B,o.top+42)+o.ease, wt=halfAt(B,o.top+30)+o.ease;
+      let det;
+      if (BK()){   // yoke + two patch pockets + centre seam
+        const y0=o.top+40, pk=s=>`M${s*8},${y0} L${s*40},${y0-3} L${s*40},${y0+36} L${s*24},${y0+46} L${s*9},${y0+38} Z`;
+        det = ln(`M${-wt},${o.top+26} L0,${o.top+40} L${wt},${o.top+26}`, st, 1, sd) + ln(`M0,${o.top+40} L0,470`, d, 1)
+          + both(s=>ln(pk(s), d, 1.2) + ln(`M${s*13},${y0+8} Q${s*25},${y0+16} ${s*36},${y0+6}`, st, 1, sd));
+      } else {
+        det = ln(`M5,${o.top+9} L5,452 Q5,466 -5,470`, st, 1, sd)
+          + both(s=>ln(`M${s*18},${o.top+9} Q${s*22},${o.top+38} ${s*w40},${o.top+42}`, st, 1, sd));
+      }
+      return { bottom: garment(p.parts,c) + waistDetails(B,o,d) + det };
+  }},
+  { id:'chinos', name:'Chinos', cat:'bottom', g:'fm', colors:C.chino, draw(B,c,g){
+      const o={top:g=='m'?366:342, ease:6, len:848, extra:[2,2,4,4,8,9]}, p=pants(B,o), d=shade(c,-.3);
+      const w=halfAt(B,o.top)+o.ease, w44=halfAt(B,o.top+46)+o.ease;
+      const det = BK() ? ln(`M0,${o.top+9} L0,470`, d, 1) + both(s=>ln(`M${s*14},${o.top+40} L${s*40},${o.top+38}`, d, 1.6))
+        : ln(`M4,${o.top+9} L4,450`, d, 1) + both(s=>ln(`M${s*(w-16)},${o.top+9} L${s*w44},${o.top+46}`, d, 1));
+      return { bottom: garment(p.parts,c) + waistDetails(B,o,d) + det
+                 + both(s=>ln(`M${s*p.leg[1][0]},492 L${s*p.leg[4][0]},836`, shade(c,-.12), 1)) };
+  }},
+  { id:'shorts', name:'Shorts', cat:'bottom', g:'fm', colors:[...C.chino,...C.denim.slice(0,2)], draw(B,c,g){
+      const o={top:g=='m'?366:342, ease:7, len:g=='m'?580:532, extra:[3,6]}, p=pants(B,o), d=shade(c,-.3);
+      const det = BK() ? ln(`M0,${o.top+9} L0,470`, d, 1) + both(s=>ln(`M${s*14},${o.top+36} L${s*38},${o.top+34}`, d, 1.6)) : ln(`M4,${o.top+9} L4,450`, d, 1);
+      return { bottom: garment(p.parts,c) + waistDetails(B,o,d) + det };
+  }},
+  { id:'joggers', name:'Joggers', cat:'bottom', g:'fm', colors:C.basic, draw(B,c,g){
+      const o={top:g=='m'?362:338, ease:8, len:836, extra:[2,2,1,0,-2,-2]}, p=pants(B,o), d=shade(c,-.3);
+      const cf=sliceY(p.leg,812,836), w=halfAt(B,o.top)+o.ease;
+      const det = BK() ? ln(`M0,${o.top+14} L0,470`, d, 1) : both(s=>ln(`M${s*4},${o.top+14} L${s*8},${o.top+46}`, shade(c,.5), 2));
+      return { bottom: garment(p.parts,c) + garment([tube(cf,0,true,true), tube(flip(cf),0,true,true)], shade(c,-.08))
+                 + ln(`M${-w+1},${o.top+14} L${w-1},${o.top+14}`, d) + det
+                 + both(s=>ln(`M${s*(p.leg[0][0]+p.leg[0][2])},470 L${s*(p.leg[4][0]+p.leg[4][2]-1)},812`, shade(c,.55), 2.5)) };
+  }},
+  { id:'shalwar', name:'Shalwar', cat:'bottom', g:'fm', colors:C.desi, draw(B,c){
+      const o={top:B.waist-4, ease:10, len:850, shift:6, extra:[0,26,34,30,4,6]}, p=pants(B,o), d=shade(c,-.25);
+      const cf=sliceY(p.leg,826,850); let pl='';
+      for (let x=-44;x<=44;x+=11) pl+=ln(`M${x},${o.top+3} q2,8 0,16`, d, 1);
+      return { bottom: garment(p.parts,c) + garment([tube(cf,0,true,true), tube(flip(cf),0,true,true)], shade(c,-.06)) + pl };
+  }},
+  { id:'skirt', name:'A-line Skirt', cat:'bottom', g:'f', colors:C.kurti, draw(B,c){
+      const top=336, pts=[[0,top,1],[halfAt(B,top)+3,top,1],[halfAt(B,372)+5,372,0],[halfAt(B,410)+9,410,0],[102,602,1],[0,606,0]], d=shade(c,-.3);
+      return { bottom: garment([mirrorFull(pts)],c) + ln(`M${-halfAt(B,top)-3},${top+10} L${halfAt(B,top)+3},${top+10}`, d)
+                 + (BK() ? ln(`M0,${top+10} L0,${top+80}`, d, 1.4) + dot(0,top+12,2.2,d) : '') };
+  }},
+  { id:'dress', name:'Maxi Dress', cat:'full', g:'f', colors:C.kurti, vb:'-150 110 300 690', draw(B,c){
+      const pts=[[0,BK()?160:202,BK()?0:1],[B.neck.half+6,B.neck.base,1]];
+      for (const [x,y] of B.torso.slice(1,-1)) if (y>155 && y<=B.waist) pts.push([x+(y<185?1:3),y,0]);
+      pts.push([halfAt(B,410)+20,420,0],[118,772,1],[0,778,0]);
+      const w=halfAt(B,B.waist)+3, d=shade(c,-.3);
+      return { torso: garment([mirrorFull(pts)],c) + ln(`M${-w},${B.waist} L${w},${B.waist}`, d, 1.6)
+                 + (BK() ? ln(`M0,162 L0,${B.waist+70}`, d, 1.2) + dot(0,164,2.4,d) : '')
+                 + both(s=>ln(`M${s*20},${B.waist+20} Q${s*36},600 ${s*52},770`, shade(c,-.15), 1)),
+               sl:[.45,5] };
+  }},
+];
+const CATS = [['top','Tops'],['bottom','Bottoms'],['full','Dresses']];
+const VB = { top:'-125 110 250 380', bottom:'-130 330 260 540', full:'-150 110 300 690' };
+
+// ---------- mannequin ----------
+const DEFS = `<defs>
+  <linearGradient id="sh" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity=".22"/><stop offset=".2" stop-color="#000" stop-opacity="0"/>
+    <stop offset=".5" stop-color="#fff" stop-opacity=".1"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>
+  <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.6"/></filter>
+  <radialGradient id="hl"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="skin" x1="0" x2="1"><stop offset="0" stop-color="#d4ccbf"/><stop offset=".45" stop-color="#f4f0e9"/><stop offset="1" stop-color="#cfc6b8"/></linearGradient>
+</defs>`;
+// one horizontal gradient per arm, in page units, shared by every arm/sleeve piece on that side
+function armDefs(B){
+  const a=B.arm, x1=Math.min(...a.map(p=>p[0]-p[2]))-6, x2=Math.max(...a.map(p=>p[0]+p[2]))+6;
+  const g=(id,x1,x2,stops)=>`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x1}" x2="${x2}" y1="0" y2="0">${stops}</linearGradient>`;
+  const sk='<stop offset="0" stop-color="#d4ccbf"/><stop offset=".45" stop-color="#f4f0e9"/><stop offset="1" stop-color="#cfc6b8"/>';
+  const sh='<stop offset="0" stop-color="#000" stop-opacity=".2"/><stop offset=".3" stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".08"/><stop offset=".75" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/>';
+  return `<defs>${g('askR',x1,x2,sk)}${g('askL',-x1,-x2,sk)}${g('ashR',x1,x2,sh)}${g('ashL',-x1,-x2,sh)}</defs>`;
+}
+// sculpted mannequin details: soft blurred shadows + faint contour lines + highlights (right side, mirrored)
+const ANAT_FRONT = {
+  f: {
+    shade: s=>`M${s*6},167 Q${s*24},161 ${s*50},170`              // collarbone
+      + ` M${s*6},266 Q${s*27},290 ${s*52},262`                     // under-bust
+      + ` M${s*49},228 Q${s*42},300 ${s*36},330`                    // ribcage / waist side
+      + ` M${s*32},392 Q${s*24},428 ${s*8},456`,                    // hip line
+    line: s=>`M${s*7},166 Q${s*24},160 ${s*48},169 M${s*8},264 Q${s*27},286 ${s*50},260`,
+    hl: [[28,246,22],[0,205,16],[30,380,22]],
+    arm: s=>`M${s*42},204 Q${s*53},224 ${s*67},240`,
+    navel: 352,
+  },
+  m: {
+    shade: s=>`M${s*8},171 Q${s*32},163 ${s*62},173`               // collarbone
+      + ` M${s*3},208 C${s*4},244 ${s*22},264 ${s*42},260 C${s*55},257 ${s*64},246 ${s*70},232`  // lower pec
+      + ` M${s*20},270 Q${s*25},322 ${s*20},374`                    // side of abs
+      + ` M${s*62},236 Q${s*54},290 ${s*46},336`                    // lats / serratus
+      + ` M${s*44},376 Q${s*30},414 ${s*9},454`,                    // V line
+    line: s=>`M${s*9},170 Q${s*32},163 ${s*60},172 M${s*4},212 C${s*6},244 ${s*23},262 ${s*42},258 C${s*54},255 ${s*63},245 ${s*68},233`
+      + ` M${s*1},300 Q${s*10},303 ${s*19},299 M${s*1},328 Q${s*10},331 ${s*19},327`,
+    hl: [[34,226,30],[11,288,10],[11,316,10],[11,344,10],[0,186,14]],
+    arm: s=>`M${s*56},206 Q${s*72},228 ${s*94},248`,
+    navel: 360, abs: true,
+  },
+};
+// back view: spine, shoulder blades, lats, lower back and glutes
+const ANAT_BACK = {
+  f: {
+    shade: s=>`M${s*12},198 Q${s*30},188 ${s*46},204 Q${s*42},232 ${s*22},240`
+      + ` M${s*49},228 Q${s*42},300 ${s*36},330`
+      + ` M${s*4},470 Q${s*28},486 ${s*54},462`,
+    line: s=>`M${s*14},200 Q${s*30},191 ${s*44},205 M${s*6},472 Q${s*28},484 ${s*52},462`,
+    hl: [[30,214,18],[28,438,26],[14,300,12]],
+    arm: s=>`M${s*60},343 Q${s*66},352 ${s*73},344`,
+    dimples: 396,
+  },
+  m: {
+    shade: s=>`M0,252 Q${s*16},222 ${s*44},198`
+      + ` M${s*16},204 Q${s*36},192 ${s*56},208 Q${s*52},240 ${s*28},248`
+      + ` M${s*64},236 Q${s*54},290 ${s*45},336`
+      + ` M${s*9},300 Q${s*11},350 ${s*8},392`
+      + ` M${s*4},470 Q${s*28},486 ${s*54},462`,
+    line: s=>`M${s*18},206 Q${s*36},195 ${s*54},209 M${s*6},472 Q${s*28},484 ${s*52},462`,
+    hl: [[36,222,24],[18,330,10],[28,438,26]],
+    arm: s=>`M${s*80},348 Q${s*87},358 ${s*94},349`,
+    dimples: 398,
+  },
+};
+const ANAT = () => BK() ? ANAT_BACK : ANAT_FRONT;
+function anatomy(g){
+  const A=ANAT()[g], both2=f=>f(1)+' '+f(-1);
+  if (BK()) return `<g filter="url(#soft)"><path d="${both2(A.shade)}" fill="none" stroke="#8a7c68" stroke-width="5" stroke-linecap="round" opacity=".16"/>`
+    + `<path d="M0,168 L0,${A.dimples+10}" stroke="#8a7c68" stroke-width="4" opacity=".16"/></g>`
+    + A.hl.map(([x,y,r])=>[1,-1].map(s=>`<circle cx="${s*x}" cy="${y}" r="${r}" fill="url(#hl)"/>`).join('')).join('')
+    + `<path d="${both2(A.line)} M0,170 L0,${A.dimples} M0,446 L0,476" fill="none" stroke="#b9ad9c" stroke-width="1.1" stroke-linecap="round" opacity=".7"/>`
+    + [1,-1].map(s=>`<circle cx="${s*10}" cy="${A.dimples}" r="2.2" fill="#a89a86" opacity=".4"/>`).join('');
+  return `<g filter="url(#soft)"><path d="${both2(A.shade)}" fill="none" stroke="#8a7c68" stroke-width="5" stroke-linecap="round" opacity=".16"/>`
+    + (A.abs?`<path d="M0,262 L0,372" stroke="#8a7c68" stroke-width="4" opacity=".14"/>`:`<path d="M0,196 L0,240" stroke="#8a7c68" stroke-width="5" opacity=".1"/>`)
+    + `</g>` + A.hl.map(([x,y,r])=>[1,-1].map(s=>`<circle cx="${s*x}" cy="${y}" r="${r}" fill="url(#hl)"/>`).join('')).join('')
+    + `<path d="${both2(A.line)}" fill="none" stroke="#b9ad9c" stroke-width="1.1" stroke-linecap="round" opacity=".7"/>`
+    + (A.abs?`<path d="M0,264 L0,368" stroke="#b9ad9c" stroke-width="1" opacity=".6"/>`:'')
+    + `<ellipse cx="0" cy="${A.navel}" rx="2.2" ry="3.4" fill="#a89a86" opacity=".55"/>`;
+}
+const armAnatomy = g => `<path d="${ANAT()[g].arm(1)} ${ANAT()[g].arm(-1)}" fill="none" stroke="#8a7c68" stroke-width="4" stroke-linecap="round" opacity=".13" filter="url(#soft)"/>`;
+// soft shadows on fitted clothes so the chest shape reads through the fabric
+const CLOTH_SHAPE_BACK = `<g filter="url(#soft)" opacity=".09"><path d="M14,204 Q32,192 50,208 Q46,236 24,244 M-14,204 Q-32,192 -50,208 Q-46,236 -24,244 M0,190 L0,330" fill="none" stroke="#000" stroke-width="4"/></g>`;
+const CLOTH_SHAPE = {
+  f: `<g filter="url(#soft)" opacity=".13"><path d="M6,268 Q27,292 52,264 M-6,268 Q-27,292 -52,264" fill="none" stroke="#000" stroke-width="5"/></g>`
+     + [1,-1].map(s=>`<circle cx="${s*28}" cy="246" r="20" fill="url(#hl)" opacity=".2"/>`).join(''),
+  m: `<g filter="url(#soft)" opacity=".1"><path d="M4,212 C5,244 22,262 42,258 C54,255 63,245 68,233 M-4,212 C-5,244 -22,262 -42,258 C-54,255 -63,245 -68,233" fill="none" stroke="#000" stroke-width="4"/></g>`,
+};
+const LOOSE = new Set(['hoodie','kurta']);
+function bodyParts(B, g, ghost){
+  const h=B.head, nh=B.neck.half;
+  const neck=mirrorFull([[0,B.neck.top,1],[nh-1,B.neck.top,1],[nh,138,0],[nh+7,153,1],[0,153,0]]);
+  const legs=[tube(B.leg,0,false,true), tube(flip(B.leg),0,false,true)];
+  const feet=[1,-1].map(s=>`<ellipse cx="${s*(B.leg[5][0]+2)}" cy="862" rx="${B.foot}" ry="9" fill="url(#skin)" stroke="#bdb3a4" stroke-width="1.6"/>`).join('');
+  const core = garment([...legs, mirrorFull(B.torso), neck], '#ebe5dc').replace(/url\(#sh\)/g,'url(#skin)').replace(/fill="#ebe5dc"/g,'fill="url(#skin)"')
+    + feet + `<ellipse cx="0" cy="${h.cy}" rx="${h.rx}" ry="${h.ry}" fill="url(#skin)" stroke="#bdb3a4" stroke-width="2"/>`
+    + (ghost ? '' : anatomy(g));
+  const a=B.arm, armL=[tube(a), tube(flip(a))];
+  const ad = armL.map(pathD);
+  const arms = ad.map(d=>`<path d="${d}" fill="none" stroke="#bdb3a4" stroke-width="2"/>`).join('')
+    + ad.map((d,i)=>`<path d="${d}" fill="${['url(#askR)','url(#askL)'][i]}"/>`).join('')
+    + [1,-1].map((s,i)=>`<circle cx="${s*a[0][0]}" cy="${a[0][1]}" r="${a[0][2]}" fill="${['url(#askR)','url(#askL)'][i]}"/>`).join('')
+    + (ghost ? '' : armAnatomy(g));
+  return {core, arms};
+}
+function compose(g, sel, ghost){
+  VIEW = state.view;
+  if (photoMode(g) && !ghost) return composePhoto(g, sel);
+  const B=BODY[g], body=bodyParts(B,g,ghost), L={bottom:'', torso:'', sleeves:'', pBottom:'', pTop:''};
+  for (const id of sel){
+    if (!id) continue;
+    const it=findItem(id);
+    if (!it) continue;
+    if (it.src){ L[it.cat=='bottom'?'pBottom':'pTop'] += photoSvg(it,g); continue; }
+    const c=state.colors[id]||it.colors[0], out=it.draw(B, c, g);
+    if (out.torso && !ghost && !LOOSE.has(it.id)) out.torso += BK() ? CLOTH_SHAPE_BACK : CLOTH_SHAPE[g];
+    L.bottom += out.bottom||''; L.torso += out.torso||'';
+    if (out.sl){
+      const [t,e]=out.sl;
+      L.sleeves += garment(sleeves(B,t,e), c, ARM_OV);
+      if (out.cuff){ const [t0,ce,sh]=out.cuff; L.sleeves += garment(cuffs(B,t0,t,ce), shade(c,sh), ARM_OV); }
+    }
+    L.sleeves += out.front||'';
+  }
+  const op = ghost ? ' opacity=".4"' : '';
+  // arms hang in front of the clothes; sleeves sit on the arms, their top corner pinned to the shoulder
+  return DEFS + armDefs(B) + (ghost?'':`<ellipse cx="0" cy="870" rx="78" ry="10" fill="#000" opacity=".07"/>`)
+    + `<g${op}>${body.core}</g>` + L.bottom + L.pBottom + L.torso + `<g${op}>${body.arms}</g>` + L.sleeves + L.pTop;
+}
+
+// ---------- photo products ----------
+// a photo product: {id, name, price, cat, g, src (transparent webp/png data URL), ar (height/width), fit:{f:{...}, m:{...}}}
+// fit = centre x, top y, width (mannequin units), vertical stretch, rotation (deg)
+let PHOTOS = [];
+const LS = 'wv_products', LS_B = 'wv_bases';
+// mannequin photos (the "frame"): BASES[g][view] = {src, ar, w, h}. With a front photo set for a gender,
+// that gender switches to photo mode: real mannequin photo + garment layers cut from photos shot in the same frame.
+let BASES = {f:{front:null, back:null}, m:{front:null, back:null}};
+const FW = 1000;
+const DEF_THR = 24, DEF_GAP = 22;   // tested defaults: catch white-on-white garments, bridge the neckline gap                                    // frame width in stage units
+const photoMode = g => !!(BASES[g] && BASES[g].front);
+const baseOf = (g, v) => BASES[g] && BASES[g][v];
+const visibleItems = () => photoMode(state.g) ? PHOTOS.filter(p=>p.frame && p.g==state.g) : [...PHOTOS.filter(p=>!p.frame), ...ITEMS];
+const frameFit = (it, back) => (back ? it.fitB : it.fit) || {dx:0, dy:0, s:1};
+function composePhoto(g, sel){
+  const v=state.view, base=baseOf(g,v), back=v=='back';
+  if (!base){
+    const H=FW*1.4;
+    return `<rect width="${FW}" height="${H}" fill="#efede8"/><text x="${FW/2}" y="${H/2}" text-anchor="middle" font-size="36" fill="#6b6b70">${back?'Peeche':'Saamne'} ki mannequin photo abhi nahi lagi</text>`;
+  }
+  const H=FW*base.ar, order={bottom:0, full:1, top:2};
+  const items=sel.filter(Boolean).map(findItem).filter(it=>it && it.frame).sort((a,b)=>order[a.cat]-order[b.cat]);
+  let out=`<image href="${base.src}" x="0" y="0" width="${FW}" height="${f1(H)}" preserveAspectRatio="none"/>`, missing=0;
+  for (const it of items){
+    const src = back ? it.srcBack : it.src;
+    if (!src){ missing++; continue; }
+    const f=frameFit(it,back), w=FW*f.s, h=H*f.s;
+    out += `<image href="${src}" x="${f1(f.dx+(FW-w)/2)}" y="${f1(f.dy+(H-h)/2)}" width="${f1(w)}" height="${f1(h)}" preserveAspectRatio="none"/>`;
+  }
+  if (missing) out += `<text x="${FW/2}" y="${f1(H-24)}" text-anchor="middle" font-size="28" fill="#6b6b70">Kuch kapron ki peeche ki photo nahi hai</text>`;
+  return out;
+}
+const stageBox = g => {
+  if (!photoMode(g)) return {vb:'-160 20 320 870', ar:'320/870'};
+  const b=baseOf(g,state.view)||{ar:1.4};
+  return {vb:`0 0 ${FW} ${f1(FW*b.ar)}`, ar:`${FW}/${f1(FW*b.ar)}`};
+};
+
+// ---- image helpers for the frame workflow ----
+const loadImg = src => new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=()=>rej(new Error('photo')); i.src=src; });
+async function fileToCanvas(file, maxSide, w, h){
+  const url=URL.createObjectURL(file);
+  try {
+    const img=await loadImg(url), c=document.createElement('canvas');
+    if (w){   // fit into an exact frame size (cover, centred)
+      c.width=w; c.height=h; const k=Math.max(w/img.width, h/img.height);
+      c.getContext('2d').drawImage(img, (w-img.width*k)/2, (h-img.height*k)/2, img.width*k, img.height*k);
+    } else {
+      const k=Math.min(1, maxSide/Math.max(img.width,img.height));
+      c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    }
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+const toWebp = (c,q=.86) => { const s=c.toDataURL('image/webp',q); return s.startsWith('data:image/webp') ? s : c.toDataURL('image/png'); };
+const baseCache = {};
+async function baseCanvas(g, v){
+  const b=baseOf(g,v), key=g+v+b.src.length;
+  if (baseCache[key]) return baseCache[key];
+  const img=await loadImg(b.src), c=document.createElement('canvas'); c.width=b.w; c.height=b.h;
+  c.getContext('2d').drawImage(img,0,0,b.w,b.h);
+  return baseCache[key]=c;
+}
+// separable box blur of the RGB channels -> Float32 [r,g,b,...]
+function blurRGB(d, w, h, r){
+  const n=w*h, tmp=new Float32Array(n*3), out=new Float32Array(n*3);
+  for (let y=0;y<h;y++){ let s0=0,s1=0,s2=0,c=0;
+    for (let x=-r;x<w;x++){
+      const a=x+r; if (a<w){ const i=(y*w+a)*4; s0+=d[i]; s1+=d[i+1]; s2+=d[i+2]; c++; }
+      const z=x-r-1; if (z>=0){ const i=(y*w+z)*4; s0-=d[i]; s1-=d[i+1]; s2-=d[i+2]; c--; }
+      if (x>=0){ const o=(y*w+x)*3; tmp[o]=s0/c; tmp[o+1]=s1/c; tmp[o+2]=s2/c; }
+    } }
+  for (let x=0;x<w;x++){ let s0=0,s1=0,s2=0,c=0;
+    for (let y=-r;y<h;y++){
+      const a=y+r; if (a<h){ const i=(a*w+x)*3; s0+=tmp[i]; s1+=tmp[i+1]; s2+=tmp[i+2]; c++; }
+      const z=y-r-1; if (z>=0){ const i=(z*w+x)*3; s0-=tmp[i]; s1-=tmp[i+1]; s2-=tmp[i+2]; c--; }
+      if (y>=0){ const o=(y*w+x)*3; out[o]=s0/c; out[o+1]=s1/c; out[o+2]=s2/c; }
+    } }
+  return out;
+}
+// binary dilation with a (2r+1) square, via running counts
+function dilate(m, w, h, r){
+  const t=new Uint8Array(w*h), o=new Uint8Array(w*h);
+  for (let y=0;y<h;y++){ let c=0; for (let x=-r;x<w;x++){ const a=x+r; if (a<w) c+=m[y*w+a]; const z=x-r-1; if (z>=0) c-=m[y*w+z]; if (x>=0) t[y*w+x]=c>0?1:0; } }
+  for (let x=0;x<w;x++){ let c=0; for (let y=-r;y<h;y++){ const a=y+r; if (a<h) c+=t[a*w+x]; const z=y-r-1; if (z>=0) c-=t[z*w+x]; if (y>=0) o[y*w+x]=c>0?1:0; } }
+  return o;
+}
+const invert = m => m.map(v=>v?0:1);
+const erode = (m,w,h,r) => invert(dilate(invert(m),w,h,r));
+// label 4-connected regions of value `val`; returns {lab, sizes}
+function regions(m, w, h, val){
+  const lab=new Int32Array(w*h).fill(-1), sizes=[], st=[];
+  for (let p=0;p<w*h;p++){
+    if (m[p]!==val || lab[p]>=0) continue;
+    const id=sizes.length; let n=0; st.push(p); lab[p]=id;
+    while (st.length){ const q=st.pop(); n++; const x=q%w;
+      for (const r of [q-1,q+1,q-w,q+w]){ if (r<0||r>=w*h) continue; if ((r===q-1&&x===0)||(r===q+1&&x===w-1)) continue;
+        if (m[r]===val && lab[r]<0){ lab[r]=id; st.push(r); } } }
+    sizes.push(n);
+  }
+  return {lab, sizes};
+}
+// garment = pixels that differ from the empty-mannequin photo (same camera position)
+function extractGarment(baseC, shotC, thr, gap=4){
+  const w=baseC.width, h=baseC.height, n=w*h;
+  const bd=baseC.getContext('2d').getImageData(0,0,w,h).data, sImg=shotC.getContext('2d').getImageData(0,0,w,h), sd=sImg.data;
+  const A=blurRGB(bd,w,h,2), S=blurRGB(sd,w,h,2);
+  // exposure difference between the two shots, measured on the frame border (background)
+  const sumA=[0,0,0], sumS=[0,0,0], bw=Math.round(w*.06), bh=Math.round(h*.06);
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++){
+    if (!(y<bh || x<bw || x>=w-bw)) continue;
+    const o=(y*w+x)*3; for (let c=0;c<3;c++){ sumA[c]+=A[o+c]; sumS[c]+=S[o+c]; }
+  }
+  const gain=sumA.map((a,c)=>Math.min(1.4,Math.max(.7, a/(sumS[c]||1))));
+  let m=new Uint8Array(n);
+  for (let p=0;p<n;p++){ const o=p*3;
+    const d0=S[o]*gain[0]-A[o], d1=S[o+1]*gain[1]-A[o+1], d2=S[o+2]*gain[2]-A[o+2];
+    m[p] = d0*d0+d1*d1+d2*d2 > thr*thr ? 1 : 0; }
+  m = erode(dilate(m,w,h,gap),w,h,gap);     // close gaps (bigger = bridges parts that look like the mannequin)
+  m = dilate(erode(m,w,h,2),w,h,2);         // drop specks
+  // keep the big pieces only
+  let R=regions(m,w,h,1); const big=Math.max(0,...R.sizes), keep=R.sizes.map(z=>z>=Math.max(big*.12, n*.002));
+  for (let p=0;p<n;p++) if (m[p] && !keep[R.lab[p]]) m[p]=0;
+  // fill holes (garment parts that look like the mannequin), but not big open areas
+  const H=regions(m,w,h,0), edge=new Set();
+  for (let x=0;x<w;x++){ edge.add(H.lab[x]); edge.add(H.lab[(h-1)*w+x]); }
+  for (let y=0;y<h;y++){ edge.add(H.lab[y*w]); edge.add(H.lab[y*w+w-1]); }
+  for (let p=0;p<n;p++) if (!m[p] && !edge.has(H.lab[p]) && H.sizes[H.lab[p]]<n*.08) m[p]=1;
+  // soft edge
+  let x0=w,y0=h,x1=-1,y1=-1;
+  const soft=new Float32Array(n);
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++){ let s=0,c=0;
+    for (let dy=-1;dy<=1;dy++) for (let dx=-1;dx<=1;dx++){ const xx=x+dx, yy=y+dy; if (xx<0||yy<0||xx>=w||yy>=h) continue; s+=m[yy*w+xx]; c++; }
+    soft[y*w+x]=s/c; if (m[y*w+x]){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } }
+  for (let p=0;p<n;p++) sd[p*4+3]=Math.round(soft[p]*255);
+  const out=document.createElement('canvas'); out.width=w; out.height=h; out.getContext('2d').putImageData(sImg,0,0);
+  return {canvas:out, box:x1<0?null:{x0,y0,x1,y1}, w, h};
+}
+function thumbFrom(r){
+  if (!r.box) return toWebp(r.canvas,.8);
+  const {x0,y0,x1,y1}=r.box, bw=x1-x0+1, bh=y1-y0+1, k=Math.min(1,260/Math.max(bw,bh));
+  const c=document.createElement('canvas'); c.width=Math.round(bw*k); c.height=Math.round(bh*k);
+  c.getContext('2d').drawImage(r.canvas,x0,y0,bw,bh,0,0,c.width,c.height);
+  return toWebp(c,.8);
+}
+// garment starting at the shoulders = top, starting near the waist = bottom (dresses: owner picks "Dress")
+const guessCat = r => !r.box ? 'top' : (r.box.y0/r.h > .28 ? 'bottom' : 'top');
+function defaultFit(cat, g){
+  const B=BODY[g];
+  if (cat=='bottom') return {cx:0, top:B.waist+(g=='m'?18:4), w:Math.round((halfAt(B,410)+16)*2), sy:1, rot:0};
+  if (cat=='full') return {cx:0, top:142, w:Math.round((shoulderTip(B)[0]+34)*2), sy:1, rot:0};
+  return {cx:0, top:142, w:Math.round((shoulderTip(B)[0]+36)*2), sy:1, rot:0};
+}
+const fitOf = (it,g) => (it.fit && it.fit[g]) || defaultFit(it.cat,g);
+function photoSvg(it, g){
+  // back view: the back photo if the owner added one, else the front photo mirrored
+  const back=BK(), src=back&&it.srcBack ? it.srcBack : it.src, ar=back&&it.srcBack ? it.arB : it.ar;
+  const f=fitOf(it,g), h=f.w*ar*f.sy, x=f.cx-f.w/2;
+  const img = `<image href="${src}" x="${f1(x)}" y="${f1(f.top)}" width="${f1(f.w)}" height="${f1(h)}" preserveAspectRatio="none"
+    transform="rotate(${f.rot} ${f1(f.cx)} ${f1(f.top+h/2)})" style="filter:drop-shadow(0 2px 2px rgba(0,0,0,.18))"/>`;
+  return back && !it.srcBack ? `<g transform="translate(${f1(2*f.cx)} 0) scale(-1 1)">${img}</g>` : img;
+}
+function findItem(id){
+  if (state.draft && state.draft.id==id) return state.draft;
+  return ITEMS.find(i=>i.id==id) || PHOTOS.find(i=>i.id==id);
+}
+const allItems = () => [...PHOTOS, ...ITEMS];
+function savePhotos(){
+  try { localStorage.setItem(LS, JSON.stringify(PHOTOS)); localStorage.setItem(LS_B, JSON.stringify(BASES)); return true; }
+  catch(e){ status('Browser ki storage bhar gayi. Kuch products delete karo ya products.json download kar lo.'); return false; }
+}
+async function loadPhotos(){
+  let local=null, lb=null; try { local=JSON.parse(localStorage.getItem(LS)); lb=JSON.parse(localStorage.getItem(LS_B)); } catch(e){}
+  if (Array.isArray(local)){ PHOTOS=local; if (lb) BASES={...BASES, ...lb}; }
+  else { try { const r=await fetch('products.json',{cache:'no-store'}); if (r.ok) applyCatalog(await r.json()); } catch(e){} }
+  PHOTOS = PHOTOS.filter(p=>p && p.id && p.src);
+  // open on a mannequin that has a real photo, and dress it in the first products
+  if (!photoMode(state.g) && photoMode(state.g=='f'?'m':'f')) setGender(state.g=='f'?'m':'f');
+  fixWorn();
+  if (photoMode(state.g) && !worn().some(Boolean)){
+    const mine=visibleItems(), t=mine.find(i=>i.cat=='top'), bt=mine.find(i=>i.cat=='bottom');
+    state.top=t?t.id:null; state.bottom=bt?bt.id:null; state.active=state.top;
+  }
+  renderAll();
+}
+
+// products.json: old format = array of products, new = {version:2, bases, products}
+function applyCatalog(data){
+  const list = Array.isArray(data) ? data : (data && data.products) || [];
+  if (data && data.bases) BASES = {f:{front:null,back:null,...(data.bases.f||{})}, m:{front:null,back:null,...(data.bases.m||{})}};
+  PHOTOS = list.filter(p=>p && p.id && typeof p.src=='string' && p.src.startsWith('data:image/') && ['top','bottom','full'].includes(p.cat));
+}
+// flood-fill from the edges: removes a plain background close to the corner colour
+function removeBackground(c){
+  const g=c.getContext('2d'), w=c.width, h=c.height, im=g.getImageData(0,0,w,h), d=im.data;
+  const k=[[0,0],[w-1,0],[0,h-1],[w-1,h-1]].map(([x,y])=>(y*w+x)*4);
+  const bg=[0,1,2].map(j=>Math.round(k.reduce((s,i)=>s+d[i+j],0)/4)), tol=42*42*3;
+  const seen=new Uint8Array(w*h), stack=[];
+  for (let x=0;x<w;x++) stack.push(x,(h-1)*w+x);
+  for (let y=0;y<h;y++) stack.push(y*w,y*w+w-1);
+  while (stack.length){
+    const p=stack.pop(); if (seen[p]) continue; seen[p]=1;
+    const i=p*4, dr=d[i]-bg[0], dg=d[i+1]-bg[1], db=d[i+2]-bg[2];
+    if (d[i+3]<20 || dr*dr+dg*dg+db*db<tol){
+      d[i+3]=0; const x=p%w, y=(p/w)|0;
+      if (x>0) stack.push(p-1); if (x<w-1) stack.push(p+1); if (y>0) stack.push(p-w); if (y<h-1) stack.push(p+w);
+    }
+  }
+  // soften the cut edge: half-transparent pixels next to removed ones
+  for (let y=1;y<h-1;y++) for (let x=1;x<w-1;x++){
+    const p=y*w+x; if (!d[p*4+3]) continue;
+    if (!d[(p-1)*4+3] || !d[(p+1)*4+3] || !d[(p-w)*4+3] || !d[(p+w)*4+3]) d[p*4+3]=140;
+  }
+  g.putImageData(im,0,0);
+}
+function trimCanvas(c){
+  const g=c.getContext('2d'), w=c.width, h=c.height, d=g.getImageData(0,0,w,h).data;
+  let x0=w, y0=h, x1=-1, y1=-1;
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) if (d[(y*w+x)*4+3]>16){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+  if (x1<0) return c;
+  const o=document.createElement('canvas'); o.width=x1-x0+1; o.height=y1-y0+1;
+  o.getContext('2d').drawImage(c,-x0,-y0); return o;
+}
+async function processPhoto(file, removeBg){
+  const url=URL.createObjectURL(file);
+  try {
+    const img=await new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=()=>rej(new Error('photo')); i.src=url; });
+    const k=Math.min(1, 720/Math.max(img.width,img.height));
+    let c=document.createElement('canvas'); c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    if (removeBg) removeBackground(c);
+    c=trimCanvas(c);
+    let src=c.toDataURL('image/webp',.86);
+    if (!src.startsWith('data:image/webp')) src=c.toDataURL('image/png');
+    return {src, ar:c.height/c.width};
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// ---------- UI ----------
+// the owner tools show only on mannequin.html?owner (customers never see them)
+const OWNER = new URLSearchParams(location.search).has('owner');
+const state = { view:'front', g:'f', top:'tshirt', bottom:'jeans', full:null, tab:'top', active:'tshirt', colors:{}, draft:null };
+const $ = id => document.getElementById(id);
+const status = msg => { $('pStatus').textContent = msg; };
+const allowed = id => { const it=findItem(id); return it && it.g.includes(state.g) ? id : null; };
+function worn(){
+  const d=state.draft;
+  if (d && d.g.includes(state.g)){
+    if (d.cat=='full') return [d.id];
+    return d.cat=='top' ? [state.full?null:state.bottom, d.id] : [d.id, state.full?null:state.top];
+  }
+  return state.full ? [state.full] : [state.bottom, state.top];
+}
+const esc = t => String(t??'').replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const priceTxt = it => it.price ? 'Rs '+esc(it.price) : '';
+
+function renderStage(){
+  const sb=stageBox(state.g);
+  $('stage').setAttribute('viewBox', sb.vb); $('stage').style.aspectRatio=sb.ar;
+  $('stage').innerHTML = compose(state.g, worn(), false);
+  $('stage').classList.toggle('editing', !!state.draft);
+  const names = worn().filter(Boolean).map(id=>findItem(id)).filter(Boolean).map(it=>it.name||'Nayi product');
+  $('worn').textContent = state.draft ? 'Fitting ho rahi hai: '+(state.draft.name||'Nayi product')
+    : names.length ? 'Pehna hua: '+names.join(' + ') : 'Kuch nahi pehna. Koi kapra chuno.';
+}
+function renderTabs(){
+  const tabs = CATS.filter(([k])=>visibleItems().some(i=>i.cat==k && i.g.includes(state.g)));
+  $('tabs').innerHTML = [...tabs, ...(OWNER?[['shop','🏪 Dukaan (owner)']]:[])]
+    .map(([k,n])=>`<button role="tab" type="button" data-tab="${k}" aria-selected="${state.tab==k}">${n}</button>`).join('');
+  const shop = state.tab=='shop';
+  $('shop').hidden = !shop;
+  for (const id of ['grid','colTitle','sw','colHint']) $(id).hidden = shop;
+}
+function renderGrid(){
+  if (state.tab=='shop') return;
+  const list = visibleItems().filter(i=>i.cat==state.tab && i.g.includes(state.g));
+  $('grid').innerHTML = list.map(it=>{
+    const on = worn().includes(it.id);
+    const pic = it.src ? `<img src="${it.thumb||it.src}" alt="">` : `<svg viewBox="${it.vb||VB[it.cat]}" aria-hidden="true">${compose(state.g,[it.id],true)}</svg>`;
+    return `<button type="button" class="card" data-id="${esc(it.id)}" aria-pressed="${on}">${pic}
+      ${esc(it.name)} ${it.price?`<span class="price">${priceTxt(it)}</span>`:''}<small>${on?'Pehna hua · hatane ke liye click':'Pehnane ke liye click'}</small></button>`;
+  }).join('');
+}
+function renderColors(){
+  const it = findItem(state.active);
+  if (!it || !it.g.includes(state.g)){ $('sw').innerHTML=''; $('colTitle').textContent='Rang'; $('colHint').textContent='Pehle koi kapra chuno.'; return; }
+  if (it.src){ $('sw').innerHTML=''; $('colTitle').textContent=it.name; $('colHint').innerHTML=(it.price?`<b>${priceTxt(it)}</b> · `:'')+'Asli product photo'; return; }
+  const cur = state.colors[it.id]||it.colors[0];
+  $('colTitle').textContent = 'Rang: '+it.name;
+  $('colHint').textContent = '';
+  $('sw').innerHTML = it.colors.map(c=>`<button type="button" class="sw" data-c="${c}" style="background:${c}" aria-label="Rang ${c}" aria-pressed="${c==cur}"></button>`).join('');
+}
+function renderShop(){
+  const d=state.draft;
+  $('fitBox').hidden = !d;
+  if (d){
+    $('pName').value=d.name; $('pPrice').value=d.price; $('pCat').value=d.cat; $('pG').value=d.g;
+    $('pBackDel').hidden = !d.srcBack;
+    $('pBackInfo').textContent = d.srcBack ? 'Back photo lagi hui hai ✓ (Peeche view mein dikhegi)'
+      : d.frame ? 'Peeche ki photo bhi isi tarah lo (mannequin ki peeche wali khaali photo pehle lagi honi chahiye).' : 'Back photo nahi to Peeche view mein saamne wali ulti dikhegi.';
+    $('pG').querySelector('[value=fm]').disabled = !!d.frame; $('pG').disabled = !!d.frame;
+    $('pBg').closest('label').hidden = !!d.frame;
+    renderSliders();
+  }
+  renderBases();
+  $('modeHint').innerHTML = photoMode(state.g)
+    ? `<b>Asli mannequin mode (${state.g=='f'?'Female':'Male'}):</b> kapra mannequin pe pehna ke, <b>usi jagah se</b> photo lo. Sirf ek kapra pehnao (baaqi mannequin khaali). App khud kapra kaat ke laga dega.`
+    : `Is mannequin (${state.g=='f'?'Female':'Male'}) ki asli photo abhi nahi lagi, is liye drawing wala mannequin hai. Neeche wali photo ko haath se fit karna hoga.`;
+  $('pList').innerHTML = PHOTOS.length ? PHOTOS.map(p=>`<div class="pitem"><img src="${p.thumb||p.src}" alt="">
+      <div>${esc(p.name)}</div><small class="hint">${p.frame?(p.g=='f'?'Female':'Male')+' · asli mannequin':'drawing mannequin'}</small><div class="price">${priceTxt(p)}</div>
+      <div class="row"><button type="button" data-edit="${esc(p.id)}">Edit / fit</button><button type="button" data-del="${esc(p.id)}">Delete</button></div></div>`).join('')
+    : '<p class="hint">Abhi koi product nahi. Upar se photo daalo.</p>';
+}
+const SLIDERS = [['cx','Daayen/Baayen',-90,90,1],['top','Upar/Neeche',40,760,1],['w','Size',40,380,1],['sy','Lambai',.5,1.8,.01],['rot','Ghumao',-20,20,.5]];
+const FRAME_SLIDERS = [['thr','Kapra pehchanna (sensitivity)',8,120,1],['gap','Khaali jagah bharo',2,40,1],['dx','Daayen/Baayen',-120,120,1],['dy','Upar/Neeche',-120,120,1],['s','Size',.85,1.15,.005]];
+function renderSliders(){
+  const d=state.draft;
+  if (d.frame){
+    const back=state.view=='back', f=frameFit(d,back), val=k=>k=='thr'?(back?d.thrB:d.thr)||DEF_THR:k=='gap'?(back?d.gapB:d.gap)||DEF_GAP:f[k];
+    $('sliders').innerHTML = FRAME_SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${val(k)}"></label>`).join('');
+    $('fitHint').textContent = 'Kapre ke saath mannequin ka hissa aa raha ho to sensitivity barhao; kapra adhoora kat raha ho to sensitivity kam karo ya "Khaali jagah bharo" barhao (safed kapra safed mannequin pe). Camera thora hil gaya ho to Daayen/Upar se theek karo.';
+    return;
+  }
+  const f=fitOf(d,state.g);
+  $('sliders').innerHTML = SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${f[k]}"></label>`).join('');
+  $('fitHint').textContent = d.g=='fm' ? `Ye fitting ${state.g=='f'?'Female':'Male'} mannequin ki hai. Doosre mannequin ki fitting ke liye upar Female/Male badlo.` : '';
+}
+const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); };
+
+function wear(id){
+  const it=findItem(id);
+  state.active=id;
+  if (state[it.cat]==id){ state[it.cat]=null; }
+  else {
+    state[it.cat]=id;
+    if (it.cat=='full'){ state.top=null; state.bottom=null; } else state.full=null;
+  }
+  renderAll();
+}
+function setGender(g){
+  state.g=g;
+  document.querySelectorAll('#genderSeg button').forEach(x=>x.setAttribute('aria-pressed', x.dataset.g==g));
+  fixWorn();
+  if (state.tab!='shop' && !visibleItems().some(i=>i.cat==state.tab && i.g.includes(g))) state.tab='top';
+}
+$('viewSeg').addEventListener('click', e=>{
+  const b=e.target.closest('button'); if (!b) return;
+  setView(b.dataset.v); renderAll();
+});
+// keep only items that exist for the current mannequin / mode
+function fixWorn(){
+  const ok = id => id && visibleItems().some(i=>i.id==id && i.g.includes(state.g)) ? id : null;
+  state.top=ok(state.top); state.bottom=ok(state.bottom); state.full=ok(state.full);
+  if (!state.top && !state.bottom && !state.full && !photoMode(state.g)){ state.top='tshirt'; state.bottom='jeans'; }
+}
+function setView(v){ state.view=v; document.querySelectorAll('#viewSeg button').forEach(x=>x.setAttribute('aria-pressed', x.dataset.v==v)); }
+$('genderSeg').addEventListener('click', e=>{
+  const b=e.target.closest('button'); if (!b) return;
+  setGender(b.dataset.g); renderAll();
+});
+$('tabs').addEventListener('click', e=>{ const b=e.target.closest('button'); if (!b) return; state.tab=b.dataset.tab; renderTabs(); renderGrid(); });
+$('grid').addEventListener('click', e=>{ const b=e.target.closest('.card'); if (b) wear(b.dataset.id); });
+$('sw').addEventListener('click', e=>{
+  const b=e.target.closest('.sw'); if (!b) return;
+  state.colors[state.active]=b.dataset.c;
+  if (!worn().includes(state.active)) wear(state.active); else renderAll();
+});
+$('clear').addEventListener('click', ()=>{ state.top=state.bottom=state.full=null; renderAll(); });
+$('rand').addEventListener('click', ()=>{
+  const pick = a => a[Math.floor(Math.random()*a.length)];
+  const of = cat => visibleItems().filter(i=>i.cat==cat && i.g.includes(state.g));
+  const fulls=of('full');
+  state.top=state.bottom=state.full=null;
+  if (fulls.length && Math.random()<.25) state.full=pick(fulls).id;
+  else { const t=of('top'), b=of('bottom'); state.top=t.length?pick(t).id:null; state.bottom=b.length?pick(b).id:null; }
+  for (const id of worn()) if (id){ const it=findItem(id); if (it.colors) state.colors[id]=pick(it.colors); }
+  state.active = state.full||state.top;
+  renderAll();
+});
+
+// ---------- owner: add / fit / save ----------
+$('pFile').addEventListener('change', async e=>{
+  const file=e.target.files[0]; e.target.value='';
+  if (!file) return;
+  status('Photo tayyar ho rahi hai…');
+  try {
+    if (photoMode(state.g)){
+      setView('front');
+      const b=baseOf(state.g,'front'), bc=await baseCanvas(state.g,'front'), shot=await fileToCanvas(file,0,b.w,b.h);
+      const r=extractGarment(bc, shot, DEF_THR, DEF_GAP);
+      if (!r.box){ status('Is photo mein mannequin pe koi kapra nahi mila. Kya ye usi jagah se khinchi hai?'); return; }
+      state.draft = {id:'p_'+Date.now().toString(36), name:file.name.replace(/\.[^.]+$/,'').slice(0,40), price:'', cat:guessCat(r), g:state.g,
+        frame:true, src:toWebp(r.canvas), thumb:thumbFrom(r), fit:{dx:0,dy:0,s:1}, thr:DEF_THR, gap:DEF_GAP, _shot:shot, isNew:true};
+      status('Kapra kat ke mannequin pe lag gaya. Naam aur qeemat likho, zaroorat ho to sensitivity theek karo, phir Save.');
+      renderAll(); return;
+    }
+    const {src, ar} = await processPhoto(file, $('pBg').checked);
+    const cat = ar>1.9 ? 'bottom' : 'top';
+    state.draft = {id:'p_'+Date.now().toString(36), name:file.name.replace(/\.[^.]+$/,'').slice(0,40), price:'', cat, g:state.g, src, ar, fit:{}, isNew:true};
+    status('Photo mannequin pe lag gayi. Ab naam, qisam aur fitting theek karo, phir Save.');
+    renderAll();
+  } catch(err){ status('Ye photo khul nahi saki. JPG ya PNG try karo.'); }
+});
+$('pFileBack').addEventListener('change', async e=>{
+  const file=e.target.files[0]; e.target.value='';
+  if (!file || !state.draft) return;
+  status('Back photo tayyar ho rahi hai…');
+  try {
+    if (state.draft.frame){
+      const g=state.draft.g, b=baseOf(g,'back');
+      if (!b){ status('Pehle upar "'+(g=='f'?'Female':'Male')+' · Peeche" mein mannequin ki peeche wali khaali photo lagao.'); return; }
+      const shot=await fileToCanvas(file,0,b.w,b.h), r=extractGarment(await baseCanvas(g,'back'), shot, DEF_THR, DEF_GAP);
+      if (!r.box){ status('Is photo mein koi kapra nahi mila.'); return; }
+      Object.assign(state.draft, {srcBack:toWebp(r.canvas), fitB:{dx:0,dy:0,s:1}, thrB:DEF_THR, gapB:DEF_GAP, _shotB:shot});
+      setView('back'); status('Peeche ki photo lag gayi. Dekh lo, phir Save.'); renderAll(); return;
+    }
+    const {src, ar} = await processPhoto(file, $('pBg').checked);
+    state.draft.srcBack=src; state.draft.arB=ar;
+    setView('back'); status('Back photo lag gayi. Peeche view mein dekh lo, phir Save.'); renderAll();
+  } catch(err){ status('Ye photo khul nahi saki. JPG ya PNG try karo.'); }
+});
+$('pBackDel').addEventListener('click', ()=>{ if (!state.draft) return; for (const k of ['srcBack','arB','fitB','thrB','_shotB']) delete state.draft[k]; renderAll(); });
+function draftField(){
+  const d=state.draft; if (!d) return;
+  d.name=$('pName').value.trim(); d.price=$('pPrice').value.replace(/[^\d,]/g,'');
+  const cat=$('pCat').value, g=$('pG').value;
+  if (cat!=d.cat){ d.cat=cat; d.fit={}; }
+  if (!d.frame) d.g=g;
+  if (!d.g.includes(state.g)) setGender(d.g[0]);
+  renderAll();
+}
+['pName','pPrice'].forEach(id=>$(id).addEventListener('change', draftField));
+['pCat','pG'].forEach(id=>$(id).addEventListener('change', draftField));
+$('sliders').addEventListener('input', e=>{
+  const k=e.target.dataset.k; if (!k || !state.draft) return;
+  const d=state.draft, v=+e.target.value;
+  if (d.frame){
+    const back=state.view=='back';
+    if (k=='thr' || k=='gap'){ d[k+(back?'B':'')]=v; return reExtract(back); }
+    d[back?'fitB':'fit'] = {...frameFit(d,back), [k]:v};
+    return renderStage();
+  }
+  d.fit[state.g] = {...fitOf(d,state.g), [k]:v};
+  renderStage();
+});
+// sensitivity slider: cut the garment again from the photo kept in memory
+let reTimer=0;
+function reExtract(back){
+  clearTimeout(reTimer);
+  reTimer=setTimeout(async ()=>{
+    const d=state.draft, shot=back?d._shotB:d._shot;
+    if (!shot){ status('Ye control badalne ke liye photo dobara daalo (purane product mein asli photo save nahi hoti).'); return; }
+    const r=extractGarment(await baseCanvas(d.g, back?'back':'front'), shot, (back?d.thrB:d.thr)||DEF_THR, (back?d.gapB:d.gap)||DEF_GAP);
+    if (back) d.srcBack=toWebp(r.canvas); else { d.src=toWebp(r.canvas); d.thumb=thumbFrom(r); }
+    renderStage();
+  }, 120);
+}
+$('pSave').addEventListener('click', ()=>{
+  const d=state.draft; if (!d) return;
+  d.name=$('pName').value.trim()||'Product'; d.price=$('pPrice').value.replace(/[^\d,]/g,'');
+  if (!d.frame) for (const g of d.g) d.fit[g]=fitOf(d,g);
+  const {isNew, _shot, _shotB, ...item} = d;
+  const i=PHOTOS.findIndex(p=>p.id==item.id);
+  if (i>=0) PHOTOS[i]=item; else PHOTOS.unshift(item);
+  if (!savePhotos()) return;
+  state.draft=null;
+  state[item.cat]=item.id; if (item.cat=='full'){ state.top=state.bottom=null; } else state.full=null;
+  state.active=item.id;
+  status('Save ho gaya. Ye product ab "'+(CATS.find(c=>c[0]==item.cat)[1])+'" mein customers ko dikhega.');
+  renderAll();
+});
+$('pCancel').addEventListener('click', ()=>{ state.draft=null; status(''); renderAll(); });
+$('pList').addEventListener('click', e=>{
+  const ed=e.target.dataset.edit, del=e.target.dataset.del;
+  if (ed){
+    const p=PHOTOS.find(x=>x.id==ed);
+    state.draft=JSON.parse(JSON.stringify(p));
+    if (!p.g.includes(state.g)) setGender(p.g[0]);
+    if (p.frame) setView('front');
+    status('Fitting badlo, phir Save.'); renderAll();
+  }
+  if (del){
+    const p=PHOTOS.find(x=>x.id==del);
+    if (!confirm('"'+p.name+'" delete karna hai?')) return;
+    PHOTOS=PHOTOS.filter(x=>x.id!=del); savePhotos();
+    for (const k of ['top','bottom','full']) if (state[k]==del) state[k]=null;
+    if (state.draft && state.draft.id==del) state.draft=null;
+    renderAll();
+  }
+});
+$('pExport').addEventListener('click', ()=>{
+  const blob=new Blob([JSON.stringify({version:2, bases:BASES, products:PHOTOS})],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='products.json'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+});
+$('pImport').addEventListener('change', async e=>{
+  const file=e.target.files[0]; e.target.value=''; if (!file) return;
+  try {
+    const data=JSON.parse(await file.text());
+    if (!Array.isArray(data) && !(data && Array.isArray(data.products))) throw 0;
+    const old=PHOTOS; applyCatalog(data);
+    const ids=new Set(PHOTOS.map(p=>p.id)), n=PHOTOS.length;
+    PHOTOS=[...PHOTOS, ...old.filter(p=>!ids.has(p.id))];
+    savePhotos(); fixWorn(); status(n+' products load ho gaye.'); renderAll();
+  } catch(err){ status('Ye file products.json jaisi nahi lagti.'); }
+});
+
+// ---------- owner: mannequin photos ----------
+const SLOTS = [['f','front','Female · Saamne'],['f','back','Female · Peeche'],['m','front','Male · Saamne'],['m','back','Male · Peeche']];
+function renderBases(){
+  $('baseSlots').innerHTML = SLOTS.map(([g,v,n])=>{ const b=baseOf(g,v);
+    return `<div class="pitem">${b?`<img src="${b.src}" alt="">`:'<div class="hint" style="height:100px;display:grid;place-items:center">Photo nahi</div>'}
+      <div>${n}</div><div class="row"><label class="btn" style="padding:4px 8px;font-size:12px">${b?'Badlo':'Lagao'}<input type="file" accept="image/*" data-slot="${g}:${v}"></label>
+      ${b?`<button type="button" data-unslot="${g}:${v}">Hatao</button>`:''}</div></div>`; }).join('');
+}
+$('baseSlots').addEventListener('change', async e=>{
+  const slot=e.target.dataset.slot, file=e.target.files[0]; e.target.value='';
+  if (!slot || !file) return;
+  const [g,v]=slot.split(':');
+  if (baseOf(g,v) && PHOTOS.some(p=>p.frame && p.g==g) && !confirm('Is mannequin ke kapre purani photo ke hisab se kate hain. Nayi photo ki jagah thori bhi badli to wo theek nahi baithenge. Phir bhi badlein?')) return;
+  try {
+    const c=await fileToCanvas(file, 1000);
+    BASES[g][v]={src:toWebp(c,.9), ar:c.height/c.width, w:c.width, h:c.height};
+    if (!savePhotos()) return;
+    setGender(g); setView(v); fixWorn();
+    status('Mannequin ki photo lag gayi. Ab website pe yahi dikhega.'); renderAll();
+  } catch(err){ status('Ye photo khul nahi saki. JPG ya PNG try karo.'); }
+});
+$('baseSlots').addEventListener('click', e=>{
+  const slot=e.target.dataset.unslot; if (!slot) return;
+  const [g,v]=slot.split(':');
+  if (!confirm('Ye mannequin photo hatani hai?')) return;
+  BASES[g][v]=null; savePhotos(); fixWorn(); renderAll();
+});
+
+// drag the photo on the mannequin to move it, wheel to resize
+(function(){
+  const svg=$('stage'); let drag=null;
+  const pt = e => { const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  svg.addEventListener('pointerdown', e=>{
+    if (!state.draft || !state.draft.g.includes(state.g)) return;
+    const d=state.draft, back=state.view=='back';
+    drag={p:pt(e), f:d.frame ? {...frameFit(d,back)} : {...fitOf(d,state.g)}}; svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener('pointermove', e=>{
+    if (!drag) return;
+    const q=pt(e), f=drag.f, d=state.draft;
+    if (d.frame) d[state.view=='back'?'fitB':'fit'] = {...f, dx:Math.round(f.dx+q.x-drag.p.x), dy:Math.round(f.dy+q.y-drag.p.y)};
+    else d.fit[state.g]={...f, cx:Math.round(f.cx+q.x-drag.p.x), top:Math.round(f.top+q.y-drag.p.y)};
+    renderStage();
+  });
+  const end=()=>{ if (drag){ drag=null; renderSliders(); } };
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  svg.addEventListener('wheel', e=>{
+    if (!state.draft || !state.draft.g.includes(state.g)) return;
+    e.preventDefault();
+    const d=state.draft, k=e.deltaY<0?1.04:1/1.04;
+    if (d.frame){ const back=state.view=='back', f=frameFit(d,back); d[back?'fitB':'fit']={...f, s:Math.min(1.15,Math.max(.85,f.s*(e.deltaY<0?1.005:1/1.005)))}; }
+    else { const f=fitOf(d,state.g); d.fit[state.g]={...f, w:Math.round(Math.min(380,Math.max(40,f.w*k)))}; }
+    renderStage(); renderSliders();
+  }, {passive:false});
+})();
+
+renderAll();
+loadPhotos();
+</script>
+</body>
+</html>
