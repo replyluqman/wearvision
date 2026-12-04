@@ -65,6 +65,30 @@
   .lmlist button { font:inherit; font-size:12px; text-align:left; border:1px solid var(--line); background:#fff; border-radius:6px; padding:4px 6px; cursor:pointer; }
   .lmlist button[aria-pressed=true] { border-color:#e8a33d; box-shadow:0 0 0 2px #e8a33d; }
   .status { font-size:13px; color:var(--accent); min-height:18px; }
+  .sz { min-width:44px; height:40px; border:1px solid var(--line); border-radius:8px; background:#fff; font:inherit; font-weight:600; cursor:pointer; padding:0 10px; }
+  .sz[aria-pressed=true] { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .order { width:100%; border-top:1px solid var(--line); padding-top:10px; display:flex; flex-direction:column; gap:8px; font-size:14px; }
+  .order .ol { display:flex; justify-content:space-between; gap:8px; }
+  .order .ol span:last-child { white-space:nowrap; }
+  .order .tot { font-weight:700; }
+  .order .warn { color:#b4542a; font-size:13px; }
+  .order .row2 > .tot { display:none; }
+  a.wa { display:flex; align-items:center; justify-content:center; gap:8px; background:#1f9d55; color:#fff; text-decoration:none; font-weight:600; border-radius:10px; padding:11px 14px; }
+  a.wa[aria-disabled=true] { background:#9bbfa9; cursor:not-allowed; }
+  .sizes { display:flex; gap:10px; flex-wrap:wrap; }
+  .sizes label { font-size:14px; color:var(--ink); }
+  @media (max-width:820px){
+    header { padding:10px 14px 0; } header p { display:none; }
+    main { padding:10px 10px 120px; gap:10px; }
+    #stage { max-height:56vh; }
+    .grid { grid-template-columns:repeat(auto-fill,minmax(104px,1fr)); gap:8px; }
+    .card svg, .card img { height:110px; }
+    .seg button { padding:9px 16px; }
+    .order { position:fixed; left:0; right:0; bottom:0; z-index:5; background:#fff; padding:10px 14px calc(10px + env(safe-area-inset-bottom)); box-shadow:0 -4px 16px rgba(0,0,0,.08); }
+    .order .ol:not(.tot) { display:none; }
+    .order .row2 { display:flex; gap:10px; align-items:center; } .order .row2 > * { flex:1; } .order .row2 > .tot { display:block; }
+    .order > .ol.tot { display:none; }
+  }
 </style>
 </head>
 <body>
@@ -91,6 +115,7 @@
       <button type="button" class="btn" id="rand">Random outfit</button>
       <button type="button" class="btn" id="clear">Saaf karo</button>
     </div>
+    <div class="order" id="order" hidden></div>
   </section>
   <section class="panel">
     <div class="tabs" role="tablist" id="tabs"></div>
@@ -99,7 +124,13 @@
     <div class="swatches" id="sw"></div>
     <p class="hint" id="colHint"></p>
     <div id="shop" hidden>
-      <h2 style="margin-top:0">1. Mannequin ki photo (ek dafa)</h2>
+      <h2 style="margin-top:0">Dukaan ki maloomat</h2>
+      <div class="form">
+        <label class="f">Dukaan ka naam <input type="text" id="sName" placeholder="Misal: Luqman Fashion"></label>
+        <label class="f">WhatsApp number (orders yahan aayenge) <input type="text" id="sWa" inputmode="tel" placeholder="03001234567"></label>
+      </div>
+      <p class="hint" id="sHint"></p>
+      <h2>1. Mannequin ki photo (ek dafa)</h2>
       <p class="hint">Apne asli mannequin ki <b>khaali</b> (bina kapron ke) photo lo. Phone tripod pe rakho aur jagah, zoom aur roshni yaad rakho: har kapra isi jagah se khinchna hai. Ye photo lagte hi website pe drawing ki jagah asli mannequin dikhega.</p>
       <div class="plist" id="baseSlots"></div>
       <label class="check" style="margin-top:8px"><input type="checkbox" id="showLm"> Mannequin pe nishan dikhao</label>
@@ -147,6 +178,8 @@
           <label class="f">Qeemat (Rs) <input type="text" id="pPrice" inputmode="numeric" placeholder="2499"></label>
           <label class="f">Qisam <select id="pCat"><option value="top">Top (shirt, kurta, hoodie)</option><option value="bottom">Bottom (pant, shalwar, skirt)</option><option value="full">Dress (poora)</option></select></label>
           <label class="f">Kis ke liye <select id="pG"><option value="f">Female</option><option value="m">Male</option><option value="fm">Dono</option></select></label>
+          <div class="f" style="grid-column:1/-1;font-size:13px;color:var(--muted)">Sizes (koi na chuno = free size)
+            <div class="sizes" id="pSizes"></div></div>
         </div>
         <div id="dlmBox" hidden>
           <h2>Dress ke nishan</h2>
@@ -171,10 +204,11 @@
       <h2>Aap ke products</h2>
       <div class="plist" id="pList"></div>
       <div class="row" style="justify-content:flex-start;margin-top:12px">
-        <button type="button" class="btn" id="pExport">products.json download</button>
+        <button type="button" class="btn primary" id="pExport">Website ke liye products.json download</button>
         <label class="btn">products.json load <input type="file" accept=".json,application/json" id="pImport"></label>
       </div>
-      <p class="hint">Products abhi sirf is browser mein save hain. Website pe lagane ke liye: <b>products.json download</b> karo, phir GitHub pe repo kholo → <b>Add file → Upload files</b> → <code>products.json</code> daalo → <b>Commit changes</b>. 1–2 minute baad har visitor ko yahi products dikhenge (purani file khud badal jayegi).</p>
+      <p class="hint" id="exInfo"></p>
+      <p class="hint">Products abhi sirf is browser mein save hain. Website pe lagane ke liye: <b>products.json download</b> karo (har photo khud chhoti ho jati hai, ≤150KB), phir GitHub pe repo kholo → <b>Add file → Upload files</b> → <code>products.json</code> daalo → <b>Commit changes</b>. 1–2 minute baad har visitor ko yahi products dikhenge (purani file khud badal jayegi).</p>
     </div>
   </section>
 </main>
@@ -597,7 +631,14 @@ function compose(g, sel, ghost){
 // a photo product: {id, name, price, cat, g, src (transparent webp/png data URL), ar (height/width), fit:{f:{...}, m:{...}}}
 // fit = centre x, top y, width (mannequin units), vertical stretch, rotation (deg)
 let PHOTOS = [];
-const LS = 'wv_products', LS_B = 'wv_bases';
+const LS = 'wv_products', LS_B = 'wv_bases', LS_S = 'wv_shop';
+// V2.4 shop details: name + WhatsApp number for orders (go out in products.json too)
+let SHOP = {name:'', wa:''};
+const SIZES = ['XS','S','M','L','XL','XXL'], WAIST = ['28','30','32','34','36','38'], DEF_SIZES = ['S','M','L'];
+const sizesOf = it => Array.isArray(it.sizes) ? it.sizes : (it.src ? DEF_SIZES : []);
+const waNum = n => { let d=String(n||'').replace(/\D/g,''); if (d.startsWith('00')) d=d.slice(2); else if (d.startsWith('0')) d='92'+d.slice(1); return d.length>=10 ? d : ''; };
+const priceNum = it => +String(it.price||'').replace(/\D/g,'') || 0;
+const rs = n => 'Rs '+n.toLocaleString('en-PK');
 // mannequin photos (the "frame"): BASES[g][view] = {src, ar, w, h}. With a front photo set for a gender,
 // that gender switches to photo mode: real mannequin photo + garment layers cut from photos shot in the same frame.
 let BASES = {f:{front:null, back:null}, m:{front:null, back:null}};
@@ -809,12 +850,12 @@ function findItem(id){
 }
 const allItems = () => [...PHOTOS, ...ITEMS];
 function savePhotos(){
-  try { localStorage.setItem(LS, JSON.stringify(PHOTOS)); localStorage.setItem(LS_B, JSON.stringify(BASES)); return true; }
+  try { localStorage.setItem(LS, JSON.stringify(PHOTOS)); localStorage.setItem(LS_B, JSON.stringify(BASES)); localStorage.setItem(LS_S, JSON.stringify(SHOP)); return true; }
   catch(e){ status('Browser ki storage bhar gayi. Kuch products delete karo ya products.json download kar lo.'); return false; }
 }
 async function loadPhotos(){
-  let local=null, lb=null; try { local=JSON.parse(localStorage.getItem(LS)); lb=JSON.parse(localStorage.getItem(LS_B)); } catch(e){}
-  if (Array.isArray(local)){ PHOTOS=local; if (lb) BASES={...BASES, ...lb}; }
+  let local=null, lb=null, ls=null; try { local=JSON.parse(localStorage.getItem(LS)); lb=JSON.parse(localStorage.getItem(LS_B)); ls=JSON.parse(localStorage.getItem(LS_S)); } catch(e){}
+  if (Array.isArray(local)){ PHOTOS=local; if (lb) BASES={...BASES, ...lb}; if (ls) SHOP={...SHOP, ...ls}; }
   else { try { const r=await fetch('products.json',{cache:'no-store'}); if (r.ok) applyCatalog(await r.json()); } catch(e){} }
   PHOTOS = PHOTOS.filter(p=>p && p.id && p.src);
   // open on a mannequin that has a real photo, and dress it in the first products
@@ -830,6 +871,7 @@ async function loadPhotos(){
 // products.json: old format = array of products, new = {version:2, bases, products}
 function applyCatalog(data){
   const list = Array.isArray(data) ? data : (data && data.products) || [];
+  if (data && data.shop) SHOP = {name:String(data.shop.name||'').slice(0,60), wa:String(data.shop.wa||'').slice(0,20)};
   if (data && data.bases) BASES = {f:{front:null,back:null,...(data.bases.f||{})}, m:{front:null,back:null,...(data.bases.m||{})}};
   PHOTOS = list.filter(p=>p && p.id && typeof p.src=='string' && p.src.startsWith('data:image/') && ['top','bottom','full'].includes(p.cat));
 }
@@ -882,7 +924,7 @@ async function processPhoto(file, removeBg){
 // ---------- UI ----------
 // the owner tools show only on mannequin.html?owner (customers never see them)
 const OWNER = new URLSearchParams(location.search).has('owner');
-const state = { view:'front', g:'f', top:'tshirt', bottom:'jeans', full:null, tab:'top', active:'tshirt', colors:{}, draft:null };
+const state = { view:'front', g:'f', top:'tshirt', bottom:'jeans', full:null, tab:'top', active:'tshirt', colors:{}, sizes:{}, draft:null };
 const $ = id => document.getElementById(id);
 const status = msg => { $('pStatus').textContent = msg; };
 const allowed = id => { const it=findItem(id); return it && it.g.includes(state.g) ? id : null; };
@@ -895,7 +937,7 @@ function worn(){
   return state.full ? [state.full] : [state.bottom, state.top];
 }
 const esc = t => String(t??'').replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-const priceTxt = it => it.price ? 'Rs '+esc(it.price) : '';
+const priceTxt = it => priceNum(it) ? rs(priceNum(it)) : '';
 
 function renderStage(){
   const sb=stageBox(state.g);
@@ -917,6 +959,8 @@ function renderStage(){
 }
 function renderTabs(){
   const tabs = CATS.filter(([k])=>visibleItems().some(i=>i.cat==k && i.g.includes(state.g)));
+  if (tabs.length>1) tabs.unshift(['all','Sab']);
+  if (state.tab!='shop' && !tabs.some(t=>t[0]==state.tab)) state.tab = tabs.length ? tabs[0][0] : 'top';
   $('tabs').innerHTML = [...tabs, ...(OWNER?[['shop','🏪 Dukaan (owner)']]:[])]
     .map(([k,n])=>`<button role="tab" type="button" data-tab="${k}" aria-selected="${state.tab==k}">${n}</button>`).join('');
   const shop = state.tab=='shop';
@@ -925,7 +969,7 @@ function renderTabs(){
 }
 function renderGrid(){
   if (state.tab=='shop') return;
-  const list = visibleItems().filter(i=>i.cat==state.tab && i.g.includes(state.g));
+  const list = visibleItems().filter(i=>(state.tab=='all' || i.cat==state.tab) && i.g.includes(state.g));
   $('grid').innerHTML = list.map(it=>{
     const on = worn().includes(it.id);
     const pic = it.src ? `<img src="${it.thumb||it.src}" alt="">` : `<svg viewBox="${it.vb||VB[it.cat]}" aria-hidden="true">${compose(state.g,[it.id],true)}</svg>`;
@@ -936,7 +980,13 @@ function renderGrid(){
 function renderColors(){
   const it = findItem(state.active);
   if (!it || !it.g.includes(state.g)){ $('sw').innerHTML=''; $('colTitle').textContent='Rang'; $('colHint').textContent='Pehle koi kapra chuno.'; return; }
-  if (it.src){ $('sw').innerHTML=''; $('colTitle').textContent=it.name; $('colHint').innerHTML=(it.price?`<b>${priceTxt(it)}</b> · `:'')+'Asli product photo'; return; }
+  if (it.src){
+    const sz=sizesOf(it), cur=state.sizes[it.id];
+    $('colTitle').textContent=it.name;
+    $('sw').innerHTML = sz.map(z=>`<button type="button" class="sz" data-sz="${z}" aria-pressed="${z==cur}">${z}</button>`).join('');
+    $('colHint').innerHTML=(it.price?`<b>${priceTxt(it)}</b> · `:'')+(sz.length ? (cur?'Size '+cur+' chuna':'Apna size chuno') : 'Free size');
+    return;
+  }
   const cur = state.colors[it.id]||it.colors[0];
   $('colTitle').textContent = 'Rang: '+it.name;
   $('colHint').textContent = '';
@@ -947,6 +997,7 @@ function renderShop(){
   $('fitBox').hidden = !d;
   if (d){
     $('pName').value=d.name; $('pPrice').value=d.price; $('pCat').value=d.cat; $('pG').value=d.g;
+    const ds=sizesOf(d), opts=[...new Set([...SIZES, ...(d.cat=='bottom'?WAIST:[]), ...ds])]; $('pSizes').innerHTML = opts.map(z=>`<label class="check"><input type="checkbox" value="${z}" ${ds.includes(z)?'checked':''}> ${z}</label>`).join('');
     $('pBackDel').hidden = !d.srcBack;
     $('pBackInfo').textContent = d.srcBack ? 'Back photo lagi hui hai ✓ (Peeche view mein dikhegi)'
       : d.frame ? 'Peeche ki photo bhi isi tarah lo (mannequin ki peeche wali khaali photo pehle lagi honi chahiye).' : 'Back photo nahi to Peeche view mein saamne wali ulti dikhegi.';
@@ -955,6 +1006,9 @@ function renderShop(){
     renderSliders();
   }
   renderBases();
+  if (document.activeElement!==$('sName')) $('sName').value=SHOP.name;
+  if (document.activeElement!==$('sWa')) $('sWa').value=SHOP.wa;
+  $('sHint').innerHTML = waNum(SHOP.wa) ? `Customer ka order is number pe jayega: <b>+${waNum(SHOP.wa)}</b>. Website pe lane ke liye neeche se products.json dobara download/upload karo.` : 'WhatsApp number likho, warna customer order nahi bhej sakenge.';
   $('modeHint').innerHTML = photoMode(state.g)
     ? `<b>Asli mannequin mode (${state.g=='f'?'Female':'Male'}):</b> kapra mannequin pe pehna ke, <b>usi jagah se</b> photo lo. Sirf ek kapra pehnao (baaqi mannequin khaali). App khud kapra kaat ke laga dega.`
     : `Is mannequin (${state.g=='f'?'Female':'Male'}) ki asli photo abhi nahi lagi, is liye drawing wala mannequin hai. Neeche wali photo ko haath se fit karna hoga.`;
@@ -978,7 +1032,30 @@ function renderSliders(){
   $('sliders').innerHTML = SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${f[k]}"></label>`).join('');
   $('fitHint').textContent = d.g=='fm' ? `Ye fitting ${state.g=='f'?'Female':'Male'} mannequin ki hai. Doosre mannequin ki fitting ke liye upar Female/Male badlo.` : '';
 }
-const renderAll = () => { renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); renderLMBox(); renderClean(); renderDLM(); };
+// V2.4 order: the photo products being worn, their sizes and total, sent to the shop on WhatsApp
+function renderOrder(){
+  const box=$('order'), shop=state.tab=='shop';
+  const items = shop||state.draft ? [] : worn().filter(Boolean).map(findItem).filter(it=>it && it.src).reverse();   // top first
+  box.hidden = !items.length; if (!items.length){ box.innerHTML=''; return; }
+  const need = items.filter(it=>sizesOf(it).length && !state.sizes[it.id]), total=items.reduce((t,it)=>t+priceNum(it),0), num=waNum(SHOP.wa);
+  const lines = items.map(it=>{ const z=sizesOf(it).length ? (state.sizes[it.id]||'?') : 'Free size'; return `<div class="ol"><span>${esc(it.name)} · ${esc(z)}</span><span>${it.price?priceTxt(it):''}</span></div>`; }).join('');
+  let msg = 'Assalam o Alaikum'+(SHOP.name?' '+SHOP.name:'')+'! Mujhe ye order karna hai:\n';
+  items.forEach((it,i)=>{ const z=sizesOf(it).length ? 'Size '+state.sizes[it.id] : 'Free size'; msg += `${i+1}. ${it.name} (${z})${it.price?' - '+rs(priceNum(it)):''}\n`; });
+  if (total) msg += 'Total: '+rs(total)+'\n';
+  msg += '(WearVision try-on se)';
+  const ok = num && !need.length, href = num ? 'https://wa.me/'+num+'?text='+encodeURIComponent(msg) : '#';
+  box.innerHTML = lines + (total?`<div class="ol tot"><span>Total</span><span>${rs(total)}</span></div>`:'')
+    + (need.length ? `<div class="warn">Size chuno: ${need.map(it=>esc(it.name)).join(', ')} (kapre pe click karo)</div>` : '')
+    + `<div class="row2">${total?`<span class="tot">${rs(total)}</span>`:''}<a class="wa" href="${ok?href:'#'}" target="_blank" rel="noopener" aria-disabled="${!ok}">WhatsApp pe order</a></div>`
+    + (!num ? `<div class="warn">${OWNER?'Dukaan tab mein WhatsApp number likho.':'Is dukaan ne abhi order number nahi lagaya.'}</div>` : '');
+}
+$('order').addEventListener('click', e=>{
+  if (!e.target.closest('a.wa[aria-disabled=true]')) return;
+  e.preventDefault();
+  const it=worn().filter(Boolean).map(findItem).find(it=>it && it.src && sizesOf(it).length && !state.sizes[it.id]);
+  if (it){ state.active=it.id; if (state.tab!='all') state.tab=it.cat; renderTabs(); renderGrid(); renderColors(); $('sw').scrollIntoView({behavior:'smooth', block:'center'}); }
+});
+const renderAll = () => { renderOrder(); renderStage(); renderTabs(); renderGrid(); renderColors(); renderShop(); renderLMBox(); renderClean(); renderDLM(); };
 
 function wear(id){
   const it=findItem(id);
@@ -994,7 +1071,7 @@ function setGender(g){
   state.g=g;
   document.querySelectorAll('#genderSeg button').forEach(x=>x.setAttribute('aria-pressed', x.dataset.g==g));
   fixWorn();
-  if (state.tab!='shop' && !visibleItems().some(i=>i.cat==state.tab && i.g.includes(g))) state.tab='top';
+  if (state.tab!='shop' && state.tab!='all' && !visibleItems().some(i=>i.cat==state.tab && i.g.includes(g))) state.tab='top';
 }
 $('viewSeg').addEventListener('click', e=>{
   const b=e.target.closest('button'); if (!b) return;
@@ -1011,9 +1088,11 @@ $('genderSeg').addEventListener('click', e=>{
   const b=e.target.closest('button'); if (!b) return;
   setGender(b.dataset.g); renderAll();
 });
-$('tabs').addEventListener('click', e=>{ const b=e.target.closest('button'); if (!b) return; state.tab=b.dataset.tab; renderTabs(); renderGrid(); });
+$('tabs').addEventListener('click', e=>{ const b=e.target.closest('button'); if (!b) return; state.tab=b.dataset.tab; renderTabs(); renderGrid(); renderOrder(); });
 $('grid').addEventListener('click', e=>{ const b=e.target.closest('.card'); if (b) wear(b.dataset.id); });
 $('sw').addEventListener('click', e=>{
+  const z=e.target.closest('.sz');
+  if (z){ state.sizes[state.active]=z.dataset.sz; if (!worn().includes(state.active)) wear(state.active); else { renderColors(); renderOrder(); } return; }
   const b=e.target.closest('.sw'); if (!b) return;
   state.colors[state.active]=b.dataset.c;
   if (!worn().includes(state.active)) wear(state.active); else renderAll();
@@ -1086,6 +1165,8 @@ function draftField(){
   renderAll();
 }
 ['pName','pPrice'].forEach(id=>$(id).addEventListener('change', draftField));
+$('pSizes').addEventListener('change', ()=>{ if (state.draft) state.draft.sizes=[...$('pSizes').querySelectorAll('input:checked')].map(x=>x.value); });
+['sName','sWa'].forEach(id=>$(id).addEventListener('change', ()=>{ SHOP={name:$('sName').value.trim().slice(0,60), wa:$('sWa').value.trim().slice(0,20)}; savePhotos(); renderShop(); renderOrder(); }));
 ['pCat','pG'].forEach(id=>$(id).addEventListener('change', draftField));
 $('sliders').addEventListener('input', e=>{
   const k=e.target.dataset.k; if (!k || !state.draft) return;
@@ -1111,10 +1192,12 @@ function reExtract(back){
     renderStage();
   }, 120);
 }
-$('pSave').addEventListener('click', ()=>{
+$('pSave').addEventListener('click', async ()=>{
   const d=state.draft; if (!d) return;
   d.name=$('pName').value.trim()||'Product'; d.price=$('pPrice').value.replace(/[^\d,]/g,'');
   if (!d.frame) for (const g of d.g) d.fit[g]=fitOf(d,g);
+  d.sizes=[...$('pSizes').querySelectorAll('input:checked')].map(x=>x.value);
+  if (d.clean && !d.thumb) d.thumb=await makeThumb(d.src);
   const {isNew, _shot, _shotB, dsel, ...item} = d;
   const i=PHOTOS.findIndex(p=>p.id==item.id);
   if (i>=0) PHOTOS[i]=item; else PHOTOS.unshift(item);
@@ -1145,10 +1228,45 @@ $('pList').addEventListener('click', e=>{
     renderAll();
   }
 });
-$('pExport').addEventListener('click', ()=>{
-  const blob=new Blob([JSON.stringify({version:2, bases:BASES, products:PHOTOS})],{type:'application/json'});
-  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='products.json'; a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+// V2.4 website-ready export: every picture re-encoded to webp under the limit, every product gets a small thumb
+const MAXB = 150*1024, dataBytes = s => Math.round((s.length - s.indexOf(',') - 1)*3/4);
+async function shrink(src, maxB=MAXB){
+  if (!src || dataBytes(src)<=maxB && src.startsWith('data:image/webp')) return src;
+  const img=await loadImg(src); let k=1, best=src;
+  for (let tries=0; tries<12; tries++){
+    const c=document.createElement('canvas'); c.width=Math.max(1,Math.round(img.width*k)); c.height=Math.max(1,Math.round(img.height*k));
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    for (const q of [.86,.78,.7,.62]){ const s=toWebp(c,q); if (dataBytes(s)<dataBytes(best)) best=s; if (dataBytes(s)<=maxB) return s; }
+    k*=.82;
+  }
+  return best;
+}
+async function makeThumb(src){
+  const t=trimCanvas(await (async()=>{ const i=await loadImg(src), c=document.createElement('canvas'); c.width=i.width; c.height=i.height; c.getContext('2d').drawImage(i,0,0); return c; })());
+  const k=Math.min(1,260/Math.max(t.width,t.height)), c=document.createElement('canvas'); c.width=Math.round(t.width*k); c.height=Math.round(t.height*k);
+  c.getContext('2d').drawImage(t,0,0,c.width,c.height); return shrink(toWebp(c,.8), 20*1024);
+}
+$('pExport').addEventListener('click', async ()=>{
+  const btn=$('pExport'); if (btn.disabled) return; btn.disabled=true;
+  try {
+    const products=[], bases={f:{front:null,back:null}, m:{front:null,back:null}};
+    for (const [i,p] of PHOTOS.entries()){
+      status(`Photos chhoti ho rahi hain… ${i+1}/${PHOTOS.length}`);
+      const q={...p, src:await shrink(p.src), sizes:sizesOf(p)};
+      if (p.srcBack) q.srcBack=await shrink(p.srcBack);
+      q.thumb = p.thumb ? await shrink(p.thumb, 20*1024) : await makeThumb(q.src);
+      delete q.dlmAuto; products.push(q);
+    }
+    for (const g of ['f','m']) for (const v of ['front','back']){ const b=BASES[g][v]; if (b) bases[g][v]={...b, src:await shrink(b.src, 200*1024)}; }
+    const json=JSON.stringify({version:3, shop:SHOP, bases, products}), kb=Math.round(json.length/1024);
+    const blob=new Blob([json],{type:'application/json'});
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='products.json'; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+    const big=products.filter(p=>dataBytes(p.src)>MAXB).length;
+    $('exInfo').textContent = `products.json tayyar: ${products.length} products, ${kb} KB.`+(big?` ${big} photo 150KB se bari reh gayi.`:'');
+    status('Download ho gaya ✓');
+  } catch(err){ status('Export mein masla aaya. Dobara try karo.'); }
+  finally { btn.disabled=false; }
 });
 $('pImport').addEventListener('change', async e=>{
   const file=e.target.files[0]; e.target.value=''; if (!file) return;
