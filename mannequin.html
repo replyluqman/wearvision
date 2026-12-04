@@ -575,6 +575,7 @@ function compose(g, sel, ghost){
     if (!id) continue;
     const it=findItem(id);
     if (!it) continue;
+    if (canWarp(it)){ if (!ghost) L[it.cat=='bottom'?'pBottom':'pTop'] += warped(it,g,state.view); continue; }
     if (it.src){ L[it.cat=='bottom'?'pBottom':'pTop'] += photoSvg(it,g); continue; }
     const c=state.colors[id]||it.colors[0], out=it.draw(B, c, g);
     if (out.torso && !ghost && !LOOSE.has(it.id)) out.torso += BK() ? CLOTH_SHAPE_BACK : CLOTH_SHAPE[g];
@@ -604,7 +605,7 @@ const FW = 1000;
 const DEF_THR = 24, DEF_GAP = 22;   // tested defaults: catch white-on-white garments, bridge the neckline gap                                    // frame width in stage units
 const photoMode = g => !!(BASES[g] && BASES[g].front);
 const baseOf = (g, v) => BASES[g] && BASES[g][v];
-const visibleItems = () => photoMode(state.g) ? PHOTOS.filter(p=>p.frame && p.g==state.g) : [...PHOTOS.filter(p=>!p.frame), ...ITEMS];
+const visibleItems = () => photoMode(state.g) ? PHOTOS.filter(p=>p.frame ? p.g==state.g : canWarp(p)) : [...PHOTOS.filter(p=>!p.frame), ...ITEMS];
 const frameFit = (it, back) => (back ? it.fitB : it.fit) || {dx:0, dy:0, s:1};
 function composePhoto(g, sel){
   const v=state.view, base=baseOf(g,v), back=v=='back';
@@ -613,14 +614,16 @@ function composePhoto(g, sel){
     return `<rect width="${FW}" height="${H}" fill="#efede8"/><text x="${FW/2}" y="${H/2}" text-anchor="middle" font-size="36" fill="#6b6b70">${back?'Peeche':'Saamne'} ki mannequin photo abhi nahi lagi</text>`;
   }
   const H=FW*base.ar, order={bottom:0, full:1, top:2};
-  const items=sel.filter(Boolean).map(findItem).filter(it=>it && it.frame).sort((a,b)=>order[a.cat]-order[b.cat]);
-  let out=`<image href="${base.src}" x="0" y="0" width="${FW}" height="${f1(H)}" preserveAspectRatio="none"/>`, missing=0;
+  const items=sel.filter(Boolean).map(findItem).filter(it=>it && (it.frame || canWarp(it))).sort((a,b)=>order[a.cat]-order[b.cat]);
+  let out=`<image href="${base.src}" x="0" y="0" width="${FW}" height="${f1(H)}" preserveAspectRatio="none"/>`, missing=0, noLm=false;
   for (const it of items){
+    if (!it.frame){ if (!base.lm) noLm=true; else out += warped(it, g, v); continue; }   // V2.3: clean dress fits itself
     const src = back ? it.srcBack : it.src;
     if (!src){ missing++; continue; }
     const f=frameFit(it,back), w=FW*f.s, h=H*f.s;
     out += `<image href="${src}" x="${f1(f.dx+(FW-w)/2)}" y="${f1(f.dy+(H-h)/2)}" width="${f1(w)}" height="${f1(h)}" preserveAspectRatio="none"/>`;
   }
+  if (noLm) out += `<text x="${FW/2}" y="${f1(H-64)}" text-anchor="middle" font-size="28" fill="#6b6b70">Is mannequin ke nishan abhi nahi lage (Dukaan mein lagao)</text>`;
   if (missing) out += `<text x="${FW/2}" y="${f1(H-24)}" text-anchor="middle" font-size="28" fill="#6b6b70">Kuch kapron ki peeche ki photo nahi hai</text>`;
   return out;
 }
@@ -906,7 +909,7 @@ function renderStage(){
     if (state.showLm){ const md=mannequinData(state.g, state.view); svg += lmOverlay(md.lm, md.mask, md, null); }
     $('stage').innerHTML = svg;
   }
-  $('stage').classList.toggle('editing', !!state.draft && !lm);
+  $('stage').classList.toggle('editing', !!state.draft && !lm && !canWarp(state.draft));
   $('stage').classList.toggle('marking', !!lm);
   const names = worn().filter(Boolean).map(id=>findItem(id)).filter(Boolean).map(it=>it.name||'Nayi product');
   $('worn').textContent = lm ? 'Nishan lag rahe hain. Ab: '+LM.find(q=>q[0]==lm.sel)[1] : state.draft ? 'Fitting ho rahi hai: '+(state.draft.name||'Nayi product')
@@ -970,6 +973,7 @@ function renderSliders(){
     $('fitHint').textContent = 'Kapre ke saath mannequin ka hissa aa raha ho to sensitivity barhao; kapra adhoora kat raha ho to sensitivity kam karo ya "Khaali jagah bharo" barhao (safed kapra safed mannequin pe). Kapre ke saath deewar/mannequin pe saaya bhi kat raha ho to "Saaya hatao" barhao. Camera ka thora hilna app khud theek kar leta hai; phir bhi farq ho to Daayen/Upar se theek karo.';
     return;
   }
+  if (canWarp(d)){ $('sliders').innerHTML=''; $('fitHint').textContent='Ye dress mannequin pe khud fit hoti hai (Female/Male, Saamne/Peeche sab pe). Fitting theek nahi to neeche dress ke nishan theek karo.'; return; }
   const f=fitOf(d,state.g);
   $('sliders').innerHTML = SLIDERS.map(([k,n,a,b,st])=>`<label class="slider">${n}<input type="range" data-k="${k}" min="${a}" max="${b}" step="${st}" value="${f[k]}"></label>`).join('');
   $('fitHint').textContent = d.g=='fm' ? `Ye fitting ${state.g=='f'?'Female':'Male'} mannequin ki hai. Doosre mannequin ki fitting ke liye upar Female/Male badlo.` : '';
@@ -1317,7 +1321,8 @@ function renderDLM(){
   $('dlmInfo').textContent = d.dlmAuto ? 'Ye andaza hai: har nishan check karo.' : 'Nishan theek kiye hue ✓';
 }
 $('dlmList').addEventListener('click', e=>{ const k=e.target.closest('[data-dlm]')?.dataset.dlm, d=state.draft; if (!k||!d) return; d.dsel=k; renderDLM(); });
-$('dlmAuto').addEventListener('click', async ()=>{ const d=state.draft; if (!d||!d.clean) return; await autoDressLM(d, true); renderDLM(); });
+$('dlmAuto').addEventListener('click', async ()=>{ const d=state.draft; if (!d||!d.clean) return; await autoDressLM(d, true); renderDLM(); renderStage(); });
+let stageT=0; const stageSoon = () => { clearTimeout(stageT); stageT=setTimeout(renderStage, 120); };   // the warp is heavier than the points
 (function(){
   const svg=$('dlmSvg'); let drag=null;
   const pt = e => { const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
@@ -1327,9 +1332,9 @@ $('dlmAuto').addEventListener('click', async ()=>{ const d=state.draft; if (!d||
     for (const [k] of keys){ const [x,y]=d.dlm[k], dd=(x-q.x)**2+(y-q.y)**2; if (dd<bd){ bd=dd; best=k; } }
     if (best){ d.dsel=best; drag=best; svg.setPointerCapture(e.pointerId); }
     else { d.dlm[d.dsel]=[Math.round(q.x),Math.round(q.y)]; const i=keys.findIndex(q=>q[0]==d.dsel); d.dsel=keys[(i+1)%keys.length][0]; }
-    d.dlmAuto=false; renderDLM();
+    d.dlmAuto=false; renderDLM(); stageSoon();
   });
-  svg.addEventListener('pointermove', e=>{ const d=state.draft; if (!drag || !d) return; const q=pt(e); d.dlm[drag]=[Math.round(q.x),Math.round(q.y)]; renderDLM(); });
+  svg.addEventListener('pointermove', e=>{ const d=state.draft; if (!drag || !d) return; const q=pt(e); d.dlm[drag]=[Math.round(q.x),Math.round(q.y)]; renderDLM(); stageSoon(); });
   const end=()=>{ drag=null; };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
 })();
@@ -1472,9 +1477,7 @@ $('cDone').addEventListener('click', async ()=>{
   const draft={id:'p_'+Date.now().toString(36), name:c.name, price:'', cat: ar>1.9?'bottom':'top', g:state.g, src:toWebp(t,.82), ar, fit:{}, isNew:true, clean:true};
   await autoDressLM(draft, false);
   state.draft=draft; CL=null;
-  status(photoMode(state.g)
-    ? 'Dress saaf ho gayi ✓ Asli mannequin pe ye khud fit hogi agle versions (V2.2–V2.3) mein. Abhi naam/qeemat likh ke Save kar sakte ho.'
-    : 'Dress saaf ho gayi ✓ Ab mannequin pe kheench ke fit karo, naam aur qeemat likho, phir Save.');
+  status('Dress saaf ho gayi ✓ Mannequin pe khud fit ho gayi. Neeche dress ke nishan check karo, naam aur qeemat likho, phir Save.');
   renderAll();
 });
 // brush: paint the mask straight on the dress view
@@ -1519,6 +1522,142 @@ function mannequinData(g, v){
   const b=photoMode(g) && baseOf(g,v);
   if (b) return {kind:'photo', lm:b.lm||null, mask:b.mask||null, w:FW, h:FW*b.ar};
   return {kind:'svg', lm:svgLM(g), mask:null, x0:-160, y0:20, w:320, h:870};
+}
+// ---------- V2.3 auto-fit: warp a clean dress (item.dlm) onto the mannequin on screen ----------
+// Dress points -> mannequin points; a smooth warp (moving least squares, affine) is sampled on a grid,
+// and every grid triangle is drawn on a canvas with its own transform. Result cached per item + mannequin.
+const WARP = {img:{}, out:{}, busy:{}};
+const canWarp = it => !!(it && it.clean && it.dlm);
+const lerp2 = (a,b,t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t];
+const dist = (a,b) => Math.hypot(b[0]-a[0], b[1]-a[1]);
+function along(line, s){   // point s units along a polyline (the last piece keeps going past its end)
+  for (let i=0;i<line.length-1;i++){ const L=dist(line[i],line[i+1]); if (s<=L || i==line.length-2) return lerp2(line[i],line[i+1], L?s/L:0); s-=L; }
+}
+function xAtY(line, y){    // x of a top-to-bottom polyline at height y
+  if (y<=line[0][1]) return line[0][0];
+  for (let i=0;i<line.length-1;i++){ const a=line[i], b=line[i+1]; if (y<=b[1]) return a[0]+(b[0]-a[0])*((y-a[1])/((b[1]-a[1])||1)); }
+  return line.at(-1)[0];
+}
+// where each dress point should land on this mannequin (null if the mannequin's points are missing)
+function dressTargets(it, M){
+  const set=dressSet(it), D=it.dlm, out={};
+  if (LM.some(([k])=>!M[k])) return null;
+  for (const [k] of DLM[set]){ if (!D[k]) return null; if (M[k]) out[k]=M[k]; }
+  const hs = dist(M.waL,M.waR)/Math.max(1,dist(D.waL,D.waR));
+  for (const s of ['L','R']){
+    const sg = s=='L' ? -1 : 1;   // L = left side of the picture, so "outward" is -x
+    if (D['cu'+s]){   // sleeve end: same length (relative to the shoulders) along shoulder -> elbow -> wrist
+      const k=dist(M.shL,M.shR)/Math.max(1,dist(D.shL,D.shR));
+      out['cu'+s]=along([M['sh'+s],M['el'+s],M['wr'+s]], dist(D['sh'+s],D['cu'+s])*k);
+    }
+    if (D['he'+s]){   // hem: length by ratio, on the body's side line, plus the dress's own flare
+      const base = D['hi'+s] ? 'hi' : 'wa';
+      const vs = set=='skirt' ? (M['hi'+s][1]-M['wa'+s][1])/Math.max(1,D['hi'+s][1]-D['wa'+s][1])
+                              : (M['wa'+s][1]-M['sh'+s][1])/Math.max(1,D['wa'+s][1]-D['sh'+s][1]);
+      const y = M[base+s][1] + Math.max(0, D['he'+s][1]-D[base+s][1])*vs;
+      const side = xAtY([M['wa'+s],M['hi'+s],M['kn'+s],M['an'+s]], y), flare = M[base+s][0]+(D['he'+s][0]-D[base+s][0])*hs;
+      out['he'+s] = [sg<0 ? Math.min(side,flare) : Math.max(side,flare), y];
+    }
+    if (set=='bottom'){   // paincha: leg length by ratio (shorts / capris stop early)
+      const k=dist(M['hi'+s],M['kn'+s])/Math.max(1,dist(D['hi'+s],D['kn'+s]));
+      out['an'+s]=along([M['kn'+s],M['an'+s]], Math.min(dist(D['kn'+s],D['an'+s])*k, dist(M['kn'+s],M['an'+s])*1.05));
+    }
+  }
+  return out;
+}
+function mlsMap(P, Q){
+  const n=P.length, W=new Float64Array(n);
+  return (vx,vy)=>{
+    let sw=0, px=0, py=0, qx=0, qy=0;
+    for (let i=0;i<n;i++){ const d=(P[i][0]-vx)**2+(P[i][1]-vy)**2; if (d<1e-6) return Q[i].slice();
+      const w=W[i]=1/d; sw+=w; px+=w*P[i][0]; py+=w*P[i][1]; qx+=w*Q[i][0]; qy+=w*Q[i][1]; }
+    px/=sw; py/=sw; qx/=sw; qy/=sw;
+    let a11=0,a12=0,a22=0,b11=0,b12=0,b21=0,b22=0;
+    for (let i=0;i<n;i++){ const x=P[i][0]-px, y=P[i][1]-py, u=Q[i][0]-qx, v=Q[i][1]-qy, w=W[i];
+      a11+=w*x*x; a12+=w*x*y; a22+=w*y*y; b11+=w*x*u; b12+=w*x*v; b21+=w*y*u; b22+=w*y*v; }
+    const det=(a11*a22-a12*a12)||1e-9, i11=a22/det, i12=-a12/det, i22=a11/det;
+    const m11=i11*b11+i12*b21, m12=i11*b12+i12*b22, m21=i12*b11+i22*b21, m22=i12*b12+i22*b22, dx=vx-px, dy=vy-py;
+    return [dx*m11+dy*m21+qx, dx*m12+dy*m22+qy];
+  };
+}
+function drawTri(g, img, s, d){
+  const [[x0,y0],[x1,y1],[x2,y2]]=s, [[u0,v0],[u1,v1],[u2,v2]]=d;
+  const den=(x1-x0)*(y2-y0)-(x2-x0)*(y1-y0); if (Math.abs(den)<1e-9) return;
+  const a=((u1-u0)*(y2-y0)-(u2-u0)*(y1-y0))/den, c=((u2-u0)*(x1-x0)-(u1-u0)*(x2-x0))/den;
+  const b=((v1-v0)*(y2-y0)-(v2-v0)*(y1-y0))/den, e=((v2-v0)*(x1-x0)-(v1-v0)*(x2-x0))/den;
+  // clip to the target triangle grown by ~1px so neighbours overlap (no hairline seams)
+  const cx=(u0+u1+u2)/3, cy=(v0+v1+v2)/3, gr=p=>{ const dx=p[0]-cx, dy=p[1]-cy, L=Math.hypot(dx,dy)||1; return [p[0]+dx/L*.9, p[1]+dy/L*.9]; };
+  g.save(); g.beginPath(); g.moveTo(...gr(d[0])); g.lineTo(...gr(d[1])); g.lineTo(...gr(d[2])); g.closePath(); g.clip();
+  g.setTransform(a,b,c,e,u0-a*x0-c*y0, v0-b*x0-e*y0); g.drawImage(img,0,0); g.restore();
+}
+function blur1(a, w, h, r){   // box blur of one channel
+  const t=new Float32Array(w*h), o=new Float32Array(w*h);
+  for (let y=0;y<h;y++){ let s=0,c=0; for (let x=-r;x<w;x++){ const p=x+r; if (p<w){ s+=a[y*w+p]; c++; } const z=x-r-1; if (z>=0){ s-=a[y*w+z]; c--; } if (x>=0) t[y*w+x]=s/c; } }
+  for (let x=0;x<w;x++){ let s=0,c=0; for (let y=-r;y<h;y++){ const p=y+r; if (p<h){ s+=t[p*w+x]; c++; } const z=y-r-1; if (z>=0){ s-=t[z*w+x]; c--; } if (y>=0) o[y*w+x]=s/c; } }
+  return o;
+}
+const imgOf = async src => WARP.img[src] || (WARP.img[src]=await loadImg(src));
+async function buildWarp(it, md, baseSrc){
+  const T=dressTargets(it, md.lm); if (!T) return null;
+  const img=await imgOf(it.src), keys=Object.keys(T), f=mlsMap(keys.map(k=>it.dlm[k]), keys.map(k=>T[k]));
+  const DH=1000*it.ar, nx=18, ny=Math.max(6,Math.round(nx*it.ar)), cw=1000/nx, chh=DH/ny;
+  // which grid cells have any dress in them (4x4 samples per cell, grown by one cell)
+  const S=4, ac=document.createElement('canvas'); ac.width=nx*S; ac.height=ny*S;
+  const ag=ac.getContext('2d'); ag.drawImage(img,0,0,ac.width,ac.height);
+  const ad=ag.getImageData(0,0,ac.width,ac.height).data, used=new Uint8Array(nx*ny);
+  for (let p=0;p<ac.width*ac.height;p++) if (ad[p*4+3]>8){ const x=(p%ac.width)/S|0, y=(p/ac.width|0)/S|0; used[y*nx+x]=1; }
+  const cell=dilate(used,nx,ny,1);
+  const G=[]; for (let j=0;j<=ny;j++) for (let i=0;i<=nx;i++) G.push(f(i*cw, j*chh));
+  let bx0=1e9, by0=1e9, bx1=-1e9, by1=-1e9;
+  for (let j=0;j<ny;j++) for (let i=0;i<nx;i++) if (cell[j*nx+i]) for (const q of [G[j*(nx+1)+i],G[j*(nx+1)+i+1],G[(j+1)*(nx+1)+i],G[(j+1)*(nx+1)+i+1]]){
+    bx0=Math.min(bx0,q[0]); by0=Math.min(by0,q[1]); bx1=Math.max(bx1,q[0]); by1=Math.max(by1,q[1]); }
+  if (bx1<bx0) return null;
+  bx0-=2; by0-=2; bx1+=2; by1+=2;
+  const bw=bx1-bx0, bh=by1-by0, k=Math.min(4, 900/Math.max(bw,bh)), c=document.createElement('canvas');
+  c.width=Math.max(1,Math.ceil(bw*k)); c.height=Math.max(1,Math.ceil(bh*k));
+  const g=c.getContext('2d'), su=img.width/1000, sv=img.height/DH;
+  const src=(i,j)=>[i*cw*su, j*chh*sv], dst=(i,j)=>{ const q=G[j*(nx+1)+i]; return [(q[0]-bx0)*k, (q[1]-by0)*k]; };
+  for (let j=0;j<ny;j++) for (let i=0;i<nx;i++){
+    if (!cell[j*nx+i]) continue;
+    drawTri(g, img, [src(i,j),src(i+1,j),src(i,j+1)], [dst(i,j),dst(i+1,j),dst(i,j+1)]);
+    drawTri(g, img, [src(i+1,j),src(i+1,j+1),src(i,j+1)], [dst(i+1,j),dst(i+1,j+1),dst(i,j+1)]);
+  }
+  // light shading: a little darker where the cloth turns away (near its edges), and the mannequin photo's own light
+  const W=c.width, H=c.height, im=g.getImageData(0,0,W,H), d=im.data, A=new Float32Array(W*H);
+  for (let p=0;p<W*H;p++) A[p]=d[p*4+3]/255;
+  const E=blur1(A,W,H,Math.max(2,Math.round(Math.min(W,H)*.05)));
+  let L=null, mean=1;
+  if (md.kind=='photo' && baseSrc){
+    const bc=document.createElement('canvas'); bc.width=W; bc.height=H;
+    const bg=bc.getContext('2d'); bg.drawImage(await imgOf(baseSrc), -bx0*k, -by0*k, md.w*k, md.h*k);
+    const bd=bg.getImageData(0,0,W,H).data, l=new Float32Array(W*H);
+    for (let p=0;p<W*H;p++) l[p]=bd[p*4]*.3+bd[p*4+1]*.59+bd[p*4+2]*.11;
+    L=blur1(l,W,H,Math.max(2,Math.round(W*.006)));
+    const vals=[]; for (let p=0;p<W*H;p+=7) if (A[p]>.8) vals.push(L[p]);
+    vals.sort((a,b)=>a-b); mean=vals.length ? Math.max(30, vals[vals.length>>1]) : 1;
+  }
+  for (let p=0;p<W*H;p++){
+    if (!d[p*4+3]) continue;
+    let s=.86+.14*Math.min(1,E[p]*1.25);
+    if (L) s*=Math.max(.82, Math.min(1.1, 1+.45*(L[p]/mean-1)));
+    d[p*4]=Math.min(255,d[p*4]*s); d[p*4+1]=Math.min(255,d[p*4+1]*s); d[p*4+2]=Math.min(255,d[p*4+2]*s);
+  }
+  g.putImageData(im,0,0);
+  const sh = md.kind=='photo' ? 5 : 2;
+  return `<image href="${toWebp(c,.88)}" x="${f1(bx0)}" y="${f1(by0)}" width="${f1(bw)}" height="${f1(bh)}" preserveAspectRatio="none" style="filter:drop-shadow(0 ${sh}px ${sh}px rgba(0,0,0,.16))"/>`;
+}
+// sync for the renderers: the cached picture (or the last one while a new one is built); redraws the stage when ready
+function warped(it, g, v){
+  const md=mannequinData(g,v); if (!md.lm) return '';
+  const slot=it.id+'|'+g+'|'+v, key=JSON.stringify([it.dlm, it.cat, it.dset, it.src.length, md.lm]), o=WARP.out[slot];
+  if (o && o.key==key) return o.svg;
+  if (WARP.busy[slot]!==key){
+    WARP.busy[slot]=key;
+    const base=baseOf(g,v);
+    buildWarp(it, md, base && base.src).then(svg=>{ WARP.out[slot]={key, svg:svg||''}; }).catch(()=>{ WARP.out[slot]={key, svg:''}; })
+      .finally(()=>{ if (WARP.busy[slot]===key) delete WARP.busy[slot]; renderStage(); });
+  }
+  return o ? o.svg : '';
 }
 const MW = 250;   // body mask width (small: it's only a guide)
 // background = connected to the frame edge, close to the edge colour, and no hard edge on the way
@@ -1656,7 +1795,7 @@ $('showLm').addEventListener('change', e=>{ state.showLm=e.target.checked; rende
   const svg=$('stage'); let drag=null;
   const pt = e => { const p=svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
   svg.addEventListener('pointerdown', e=>{
-    if (!state.draft || !state.draft.g.includes(state.g)) return;
+    if (!state.draft || !state.draft.g.includes(state.g) || canWarp(state.draft)) return;
     const d=state.draft, back=state.view=='back';
     drag={p:pt(e), f:d.frame ? {...frameFit(d,back)} : {...fitOf(d,state.g)}}; svg.setPointerCapture(e.pointerId);
   });
@@ -1670,7 +1809,7 @@ $('showLm').addEventListener('change', e=>{ state.showLm=e.target.checked; rende
   const end=()=>{ if (drag){ drag=null; renderSliders(); } };
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
   svg.addEventListener('wheel', e=>{
-    if (!state.draft || !state.draft.g.includes(state.g)) return;
+    if (!state.draft || !state.draft.g.includes(state.g) || canWarp(state.draft)) return;
     e.preventDefault();
     const d=state.draft, k=e.deltaY<0?1.04:1/1.04;
     if (d.frame){ const back=state.view=='back', f=frameFit(d,back); d[back?'fitB':'fit']={...f, s:Math.min(1.15,Math.max(.85,f.s*(e.deltaY<0?1.005:1/1.005)))}; }
